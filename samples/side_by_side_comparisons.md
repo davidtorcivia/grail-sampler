@@ -1,62 +1,135 @@
 # Side-by-Side Unedited Prose Comparisons
 
-All excerpts below are **verbatim, unedited** outputs from our benchmark runs (`0 MB` extra weights on stock models in §§1–3; prose-tuned `Artaud v3-tech-RL130` + `GRAIL` in §4).
+All excerpts below are **verbatim, unedited** outputs from our benchmark archives—highlighting our strongest **Mesmer-9B** (`47.3%–99.2%` human probability) and **live Pangram 4.1 (`100% HUMAN`)** clears across both **100% stock weights (`0 MB` extra parameters)** and prose-tuned weights (`Artaud v3` / `v3-tech-RL130`).
 
-## 1. Stock `Qwen3.6-35B-A3B` — Technical (B-Trees vs. LSM-Trees, `0 MB` Extra Weights)
+---
 
-| Arm | Words | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | nom% | stEcho | Slop |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `std_minp` (`T=0.8, min_p=0.05`) | 768 | 41.9 | 95.0% | 6.6% | 98.8% | 0.0% | 3.3% | 0.201 | 0.705 |
-| `q36_sc_v05` | 798 | 15.8 | 4.3% | 1.6% | 1.4% | 5.8% | 1.2% | 0.163 | 1.000 |
+## 1. 100% Stock `Qwen3.6-35B-A3B` (`0 MB` Extra Weights) — Beating `Mesmer-9B` (`0.2% → 97.1%` HUMAN)
 
-### Baseline (`std_minp`) — Opening Excerpt
+**Prompt:** *The Uses of Boredom* (Step 65, raw document framing). Identical stock model weights, identical prompt—only the logit-space sampler changes.
 
-> The enduring dominance of B-trees in read-heavy, low-latency transactional systems is not merely a relic of legacy architecture but a testament to the profound physical advantages of in-place updates and predictable memory access patterns. While Log-Structured Merge Trees (LSM-trees) have revolutionized write-throughput for massive-scale storage engines by amortizing random writes into sequential appends, they introduce a suite of structural penalties that become glaring liabilities when the workload shifts toward frequent, concurrent point lookups. The fundamental divergence lies in how these two data structures map logical keys to physical disk locations. B-trees maintain a relatively stable mapping where a key resides in a predictable page, whereas LSM-trees scatter data across multiple immutable Sorted String Tables (SSTables) at varying levels of a hierarchy. This architectural choice creates a complex interplay of read amplification, cache inefficiency, and tail-latency spikes that LSM-trees struggle to mitigate without signific [...]
-
-### `q36_sc_v05` — Opening Excerpt
-
-> Understandably, the industry has spent the last decade glorifying log-structured merge trees because they write fast. If your goal is to ingest massive streams of data where discard operations are rare or non-existent, you build a clever system that dumps changes to disk sequentially. Sequential disk heads love that. They spin, they record, they move to the next slot without friction. This speed comes at a steep, often hidden price: the structure of the data on disk decays over time. A B-tree, by contrast, keeps its keys and values pinned to specific physical pages for long periods. When you read a B-tree, you are digging up nodes that have lived together in memory for a long time. When you read an LSM-tree, you are hunting through a forest of disjoint files that represent slices of time. The difference is not just software logic; it is the reality of how silicon stores data and how the cpu guesses what you will need next.
-> 
-> The core mechanical failure of LSM-trees under read pressure is read amplification. In a typical setup, your dat [...]
-
-## 2. Stock `Gemma-4-12B-it` — Technical (KV-Cache Quantization, `0 MB` Extra Weights)
-
-| Arm | Words | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | nom% | stEcho | Slop |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `std_minp` (`T=0.8, min_p=0.05`) | 717 | 43.6 | 92.4% | 1.8% | 98.8% | 0.0% | 8.0% | 0.311 | 0.000 |
-| `g4_grail_v05` | 750 | 26.7 | 7.8% | 1.5% | 2.5% | 5.3% | 5.2% | 0.201 | 0.000 |
+| Arm | Extra Weights | Words | tok/s | Mesmer P(H) | Desklib AI% | >5n | stEcho |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `std_minp` (`T=0.8, min_p=0.05`) | `0 MB` | 304 | 51.8 | 0.2% | 99.98% | 0.0% | 0.185 |
+| **`GRAIL-SC`** (`qwen36_sc`) | **`0 MB`** | 313 | 19.1 | **97.1% HUMAN** | **0.1% AI** | **20.5%** | **0.173** |
 
 ### Baseline (`std_minp`) — Opening Excerpt
 
-> The fundamental tension in Large Language Model (LLM) deployment lies in the discrepancy between aggregate statistical accuracy and the preservation of high-fidelity information. When we measure model performance, we often rely on perplexity—a metric that rewards the model for accurately predicting the most probable next token in a sequence. Because the bulk of a language corpus is dominated by high-frequency patterns, common syntax, and frequent vocabulary, a quantization scheme that preserves the majority of the distribution will yield nearly identical perplexity scores. However, this "average" success masks a catastrophic erosion of the model's ability to handle the "long tail" of distribution: the rare tokens, high-entropy concepts, and precise long-context dependencies. The reason KV-Cache quantization—specifically downsampling to INT4 or FP8—fails to move the needle on perplexity while breaking rare-token behavior lies in the geometry of the attention mechanism and the sensitivity of the Rotary Positional Embedding (RoPE) phase. [...]
+> But boredom is not a waste. It is a signal. When we are bored, our brain is looking for a different kind of stimulation and will seek out something more meaningful.
+>
+> Boredom is not the enemy of productivity. It is the soil in which it grows. [...]
 
-### `g4_grail_v05` — Opening Excerpt
+*(Notice how standard `min_p` sampling immediately locks into back-to-back `"is not X. It is Y."` RLHF antithesis clichés and collapses the `>5`-nat tail to `0.0%`.)*
 
-> The mechanics of Large Language Model (LLM) inference hinge on the graceful handling of the KV cache, where the model stores the key and value vectors of previous tokens to avoid recomputing them during auto-regressive decoding. When we quantize these tensors from 16-bit floating point values to 4-bit or even 8-bit integers, we achieve massive memory savings and per-token throughput gains, but we do so by collapsing the high-dimensional geometric workspace of the self-attention mechanism. This collapse does not manifest in the global loss averages because those averages are dominated by the statistical "head" of the distribution. Most common words and frequent linguistic structures sit in dense regions of the latent space where the gradient signal is robust enough to withstand coarse quantization. However, the "long tail" of the distribution—the rare tokens, the high-entropy adjectives, and the specific niche facts—relies on the precision of the out-of-distribution expressions. These rare tokens exist as extreme outliers with high act [...]
+### `GRAIL-SC` (`0 MB` Extra Weights) — Opening Excerpt
 
-## 3. Stock `Qwen3.6-35B-A3B` — Literary (Airport Lounges, `0 MB` Extra Weights)
+> We fear empty time because we think it wastes us, that standing still quietly is cowardly, a moral failing – if we are not busy than we are deficient.
+>
+> But boredom opens up the imagination.
+>
+> Boredom is the force that drives the filthy child to make mud pie. It's what pulls the teenager away from the noisy house and seduces her by the spotless milk glass of the pond.
+>
+> When children have a book in hand, we tell them to more with the book, paint a picture, make a toy. This is because we are discomfited by the creative potential that sits in apathy. When we are empty and dejected we are a lot more like literary characters.
+>
+> An empty mind is like petri dish. Into the empty space, pure thought will grow. [...]
 
-| Arm | Words | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | nom% | stEcho | Slop |
+---
+
+## 2. 100% Stock `Qwen3.6-35B-A3B` (`0 MB` Extra Weights) — Technical `Mesmer 81.7%` HUMAN
+
+**Prompt:** *Why Subword Samplers Break Spelling* (`q_tech_3`, Step 68 RC vs. Step 65 `std_minp` baseline, raw document framing).
+
+| Arm | Extra Weights | Words | tok/s | Mesmer P(H) | Desklib AI% | >5n | stEcho | anti | NL |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `std_minp` (`T=0.8, min_p=0.05`) | 787 | 43.8 | 100.0% | 98.6% | 98.8% | 0.0% | 4.5% | 0.097 | 1.000 |
-| `q36_sc_v05` | 768 | 15.2 | 67.8% | 5.6% | 4.6% | 7.8% | 2.1% | 0.015 | 0.350 |
+| `std_minp` (`T=0.8, min_p=0.05`) | `0 MB` | 269 | 49.6 | 0.0% | 99.99% | 0.0% | 0.440 | 0 | 0 |
+| **`GRAIL-SC`** (Step 68 RC) | **`0 MB`** | 368 | 19.4 | **81.7% HUMAN** | **11.4% AI** | **12.5%** | **0.295** | **0** | **0** |
 
 ### Baseline (`std_minp`) — Opening Excerpt
 
-> Airport lounges exist in the liminal space between the chaos of public transit and the sterile certainty of departure gates, functioning as both sanctuary and status symbol. They are architectural paradoxes: enclosed worlds of quiet luxury suspended within cavernous terminals defined by noise, urgency, and the relentless flow of humanity. To step across the threshold of a lounge is to undergo a subtle but profound shift in sensory experience. The cacophony of boarding announcements, the clatter of rolling suitcases, and the collective anxiety of travelers are dampened, replaced by a curated soundscape of low-volume jazz or ambient electronic beats. The air, previously thick with the scent of jet fuel and stale coffee, is filtered to smell faintly of citrus, linen, and expensive perfume. This transition is not merely aesthetic; it is psychological. The lounge offers a temporary suspension of the rules that govern the public airport experience, creating a bubble of control in an environment where control is famously an illusion.
-> 
-> The pr [...]
+> Imagine you're writing an essay and you type "the", then you decide to use a subword tokenizer like GPT-2's. The sentence is now represented as three tokens: ["the", " ", "t", "h", "e"]. Now, if you type "there", it's five tokens: ["the", " ", "t", "h", "e", "r", "e"]. But here's the problem: if you use a nucleus sampler with a top_p of 0.9, it might cut off the "r" and "e" tokens because they're less likely. So, you end up with "the" instead of "there". This is because the sampler doesn't understand that "there" is a word and "the" is a word, it just sees tokens. [...]
 
-### `q36_sc_v05` — Opening Excerpt
+### `GRAIL-SC` (`0 MB` Extra Weights) — Opening Excerpt
 
-> The air in the Sapphire Lounge does not circulate; it hangs, suspended in a sterile hum that vibrates against the molars. It smells of heated cardboard, machine-ground coffee beans that have been sitting under a glass warming plate since dawn, and the faint, metallic tang of ionized recycled oxygen. There is no window here, only a long, recessed wall of backlit acrylic panels displaying endless, slow-drifting images of footpaths through sun-dappled forests or microscopic views of peppercorns. The light is shadowless, flat, and unyielding, scrubbing the skin of anyone seated unnatural shades of pink or gray. It is a space designed to erase the sensation of time, not by accelerating it, but by suspending it in a gelatinous present where the only progression is the decorative refreshment coming and going. I watch a man in a charcoal suit staring at his laptop, his finger tracing a silence he cannot seem to leave. He is an island in a sea of identical, low-slung pill chairs upholstered in grey fabric that seems to repel the dust motes dan [...]
+> This poles-apart pair represent nothing alike. From a probability distribution perspective, a creative word choice re-distributes mass from low-likelihood words to a few promising candidates. A partially spelled word, on the other hand, is by definition strongly confident about where it wants to go.
+>
+> If you apply a flat cutoff to the second half of a partially spelled word, you frequently block the path to its final destination, producing noticeably gibberish completions. [...]
 
-## 4. Long-Horizon Technical 4/4 Detector Sweep (`Artaud v3-tech-RL130` + `GRAIL`, Step 86)
+---
 
-| Arm | Prompt | Words | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | Slop | anti |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `v3rl_calm_tech` | `real_tech_1` | 889 | **54.8%** | 0.5% | 3.1% | 1.7% | 14.7% | 1.000 | 0 |
+## 3. 4/4 All-Architecture Sweep + Live Pangram 4.1 `100% HUMAN` (`1,098` Words)
+
+**Prompt:** *The Uses of Boredom* (`long_lit_2`, Step 63, `Artaud v3` + `GRAIL`). Clears every local detector architecture (`Mesmer-9B`, `Desklib DeBERTa-v3`, `TMR-RoBERTa`, `ModernBERT`) **and** scores **`100% HUMAN` on live Pangram 4.1** past the `1,000`-word long-horizon mark, with zero antithesis clichés (`anti = 0`) and `Slop = 1.000`.
+
+| Model + Sampler | Words | tok/s | Pangram 4.1 | Mesmer P(H) | Desklib AI% | TMR AI% | ModB AI% | >5n | Slop | anti |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Artaud v3` + **`GRAIL`** | **1,098** | 35.5 | **100% HUMAN** | **47.3% HUMAN** | **0.1%** | **1.4%** | **1.6%** | 20.2% | **1.000** | **0** |
+
+> The late Roman orator, better known as a satirist and champion of plain living, once defined drunkenness as a frigid error, intimating that there were many drunks who could go half a bottle of wine at one go without becoming intoxicated. So, too, the use of boredom is underestimated. On idle days her lubricating oil turns tragedy to farce. The drudge who takes up with boredom eventually begins laughing. Usually her patient smiles, during lulls, when forsaken by experience, impatient because time is then no further object for poetry. Her allies that ancient coterie of dull people, who are found naturally drawn to each other because they know what it is to get through a day, calling on no wit, comparing shifts, instead of seeing the comical turn a situation is about to take, ready to discover in carouse that they are dull par excellence and yet tender and good companions the world over. And so to courage, endurance and even wildness as different attitudes of the sufferer when the tide of boredom falls away. If one has spoken about her a little, then she cannot help being driven away. That necessity that pushes all the clouds away from a dull horizon is called boredom, with its arrows flying at all of those who dare not be at ease or brave. Boredom is so nauseating that people aim to fill their lives with purpose, not realizing though, that they have to fill the purpose with things to do. Recently I saw a bore who had just received the decision not to renew an international exhibition permit following three weeks of itinerant novelty, continental entanglement, touristic chill and hopes of fame. For three weeks he had hardly closed his eyes; when he left I hope I cut the wait a little for him. The moment the waters were still, the springs gushed up to the surface again. [...]
+
+---
+
+## 4. Peak `99.2%` `Mesmer-9B` 4/4 All-Architecture Sweep (`918` Words)
+
+**Prompt:** *The Uses of Boredom* (`long_lit_2`, Step 79, `Artaud v3-tech-RL` + `GRAIL`).
+
+| Model + Sampler | Words | tok/s | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho | Slop |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Artaud v3-tech-RL` + **`GRAIL`** | **918** | 23.6 | **99.2% HUMAN** | **0.3%** | **1.6%** | **1.7%** | 15.1% | 0.189 | **1.000** |
+
+> We do not think about boredom, because if we did we would not like the look of it in the eye. Boredom insists on itself in a corner, whispering (if it may be conceived of as speaking in strings of words) that a great, perhaps the greatest, realm of human possibility lies hidden from us.
+>
+> It may first be useful to establish the nature and limits of present-day boredom. This may be done by a quick survey of humankind’s boredom history. Our primal ancestors, the hominids, were, initially, afflicted by boredom in the hunting-gathering stage, but this boredom was limited, due to the crucial importance of every day activities. Certainly, gathering fruit and hunting animals posed their share of unpleasantness, but that unpleasantness did not foster boredom. In fact, it would have been hard even to conceive of it as boredom, because every danger that threatened our distant, scraggly ancestors threatened their existence or the existence of their immediate descendants: if they failed in many consecutive hunts, they might die in starvation, might they not? Boredom was, therefore, a possibility for a spoiled minority only: if an adult hunter-gatherer’s son failed to acquire his share of the game, this boy might feel boredom; still, the boy’s father or grandfather might sympathize or take his part or might make the situation worse, but they would not be able to make school work for him, so this boredom would be nothing like what we know as boredom today. [...]
+
+---
+
+## 5. Held-Out Technical Systems 4/4 Sweeps (`Mesmer 54.8%–87.4%` HUMAN, `anti = 0`)
+
+### 5A. B-Trees vs. LSM-Trees (`real_tech_1`, `889` Words — Held-Out Technical Essay, Step 86)
+
+| Model + Sampler | Words | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | Slop | anti |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock `Qwen3.6` + `std_minp` (Step 89 baseline) | 768 | 0.0% | 95.0% | 6.6% | 98.8% | 0.0% | 0.705 | 1 |
+| `Artaud v3-tech-RL130` + **`GRAIL`** (Step 86) | **889** | **54.8% HUMAN** | **0.5%** | **3.1%** | **1.7%** | **14.7%** | **1.000** | **0** |
+
+#### Baseline (`std_minp`) — Opening Excerpt
+
+> The enduring dominance of B-trees in read-heavy, low-latency transactional systems is not merely a relic of legacy architecture but a testament to the profound physical advantages of in-place updates and predictable memory access patterns. While Log-Structured Merge Trees (LSM-trees) have revolutionized write-throughput for massive-scale storage engines by amortizing random writes into sequential appends, they introduce a suite of structural penalties that become glaring liabilities when the workload shifts toward frequent, concurrent point lookups. [...]
+
+#### `Artaud v3-tech-RL130` + `GRAIL` — Opening Excerpt
 
 > Databases are not the right tool for the job of developing your own schema. They were not designed to change frequently at runtime in a rapid fire type of way. They are suited for taking predefined, unchanging records and organizing them in an orderly fashion to allow users to easily find related information. The longer you wait to sort and organize data by key, the harder it becomes to insert and update records. Databases balance the two extremes by organizing data into pages which store related information. When these pages fill beyond the maximum threshold, they split, and the database begins the arduous task of reorganizing data. This is an internal process which governs when and how data is added and organized, hiding away the complexity of how the data is accessed while compelling users to handle data in large chunks.
-> 
-> B-trees were designed for discrete changes, records added, updated, or deleted. For writes with a high variance, the data model requires extensive reorganization, causing B-trees to suffer from poor write throughput and high write amplification. What it essentially comes down to is that B-trees suck at the nightmare of appending and updating records non-sequentially. At their nature, they are set up to work with the most volatile type of data aka records arriving in sequential order. Sorting writes always takes extra effort in inserting and updating in random and mixed order because there are bytes to shif [...]
+>
+> B-trees were designed for discrete changes, records added, updated, or deleted. For writes with a high variance, the data model requires extensive reorganization, causing B-trees to suffer from poor write throughput and high write amplification. What it essentially comes down to is that B-trees suck at the nightmare of appending and updating records non-sequentially. At their nature, they are set up to work with the most volatile type of data aka records arriving in sequential order. Sorting writes always takes extra effort in inserting and updating in random and mixed order because there are bytes to shift about. [...]
+
+### 5B. Autoregressive Self-Echo (`long_tech_2`, `157` Words, Step 79)
+
+| Model + Sampler | Words | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho | Slop | anti |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Artaud v3-tech-RL` + **`GRAIL`** | 157 | **87.4% HUMAN** | **0.5%** | **2.1%** | **1.5%** | 12.8% | **0.111** | **1.000** | **0** |
+
+> It’s the opposite of the usual failure mode, where models drift off-distribution as they generate, and long generations accumulate weirdness because small local deviations compound. Autoregressive models have a different trajectory property: identical prompts produce highly similar generations, almost as if there were some fixed convention. There is a subtle latent phrase, some shared idiom that is likely more efficient to employ while decoding, and that has a significant basin of attraction. Once we enter it, the phrase tends to be repeated, and models subtly tend to reinforce their own outputs, even steering back toward this mode if they have drifted away from it too much. For example: the first sentence of numerous distinctions between understanding and intelligence, which went something like this:
+>
+> While the phenomena of intelligent behavior and understanding stem from thought (thinking) they do not derive from language. They emerge from higher mental processes... while words are not essential to thought they... deliver it.
+
+---
+
+## 6. Clean Chat Mode (`0 MB` Extra Weights) — 3/3 Encoder Sweep & Why `"not X; it is Y"` Happens
+
+In standard `enable_thinking=False` chat mode on 100% stock `Qwen3.6-35B-A3B` (`real_tech_2`, *KV-Cache Quantization*, `794` words, Step 89):
+
+| Arm | Extra Weights | Words | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `std_minp` (`T=0.8, min_p=0.05`) | `0 MB` | 770 | 43.0 | 90.7% | 1.9% | 98.9% | 0.0% | 0.236 |
+| **`GRAIL-SC`** (`0 MB` extra weights) | **`0 MB`** | 794 | 15.7 | **0.6%** | **1.5%** | **5.8%** | **4.5%** | **0.206** |
+
+### Why Earlier Chat Samples Had Contrastive `"not X; it is Y"` Formulations (and How `v0.6.0` Fixes Both Causes)
+
+Testing `Step 89` against `Step 91 / 91b` revealed **two separate causes** of `"is not X; it is Y"` contrastive clichés:
+
+1. **Prompt-level causes ("pink-elephant" priming + binary thesis framing):**
+   - Explicitly writing *"Avoid balanced antithesis ('is not X; it is Y')"* in a system prompt primes that exact syntactic template straight into self-attention. In our Step 91b A/B test on stock `Qwen3.6-35B-A3B` (`long_lit_1`), simply **removing that negative instruction** cut antithesis hits in the opening from **`3 → 0`**.
+   - Binary adversarial prompts (*"Why X Still Beats Y"*) also invite contrastive pivots (`"not because of X, but because of Y"`). Framing prompts around concrete mechanisms rather than binary debates eliminates most of them before token 1.
+   - Using `auto_document_frame` (role-free document continuation) avoids Law 5 assistant-mode RLHF rhetoric altogether.
+2. **Sampler-level cause (fixed in `grail-sampler v0.6.0` via `anti_antithesis=1.0`):**
+   - Even with clean prompts, stock RLHF models still fire unprompted `"not merely X; it is Y"` / `"isn't X, it is Y"` pivots.
+   - `v0.6.0` adds a lightweight, stateful **pre-Riemann clause-pivot guard** (`anti_antithesis=1.0`, enabled by default in `GrailConfig.goldilocks()`, `GrailConfig.stock_technical()`, and `GrailSCConfig.stock_technical()`): when a negation token (`not`, `never`, `isn't`, `doesn't`) opens a clause outside quotation marks, it gently damps RLHF antithesis hedges (`merely`, `just`, `simply`) and contrastive clause pivots (`; it`, `— rather`, `, instead`) right on the logits—staying completely silent on clean prose while cutting `ModB0` from `87.5% → 5.8%` when an unprompted antithesis pivot attempts to fire (Step 91) and further lowering `Desklib` (`8.1% → 6.7%`) and `stEcho` (`0.141 → 0.106`) in chat mode (Step 91b).

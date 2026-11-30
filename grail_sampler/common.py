@@ -44,6 +44,32 @@ RLHF_BLOAT_WORDS = frozenset({
     "profound", "profoundly", "undeniably", "unwavering",
 })
 
+# Stateful finite-state guard against RLHF contrastive antithesis ("is not merely X; it is Y", "no X, only Y")
+NEGATION_TRIGGERS = frozenset({
+    "not", "no", "never", "neither", "nor", "nothing", "nowhere", "hardly",
+    "isn't", "aren't", "wasn't", "weren't", "doesn't", "don't", "didn't",
+    "can't", "cannot", "won't", "wouldn't", "shouldn't", "couldn't", "n't",
+})
+ANTITHESIS_HEDGE_WORDS = frozenset({"merely", "simply", "just", "only"})
+ANTITHESIS_SEMI_PIVOTS = frozenset({
+    "it", "it's", "they", "they're", "that", "that's", "this", "there",
+    "rather", "instead", "only", "merely", "just", "but",
+})
+ANTITHESIS_COMMA_PIVOTS = frozenset({"but", "rather", "instead", "only", "it", "it's", "they"})
+
+ANTITHESIS_RE = re.compile(
+    r"(?:\b(?:is|are|was|were|do|does|did)\s+not\s+[^.!?\n]{2,50}[;,—–:]\s*(?:it|they|that|rather|instead|but)\b|"
+    r"\b(?:isn['’]t|aren['’]t|doesn['’]t|don['’]t|didn['’]t|wasn['’]t|weren['’]t)\s+[^.!?\n]{2,50}[;,—–]\s*(?:it|they|that|rather|instead)\b|"
+    r"\bnot\s+(?:merely|simply|just|only|by|because|about|through)\s+[^.!?\n]{2,45}[,;—–]\s*(?:but|it|they|rather|instead)\b|"
+    r"\b(?:there\s+(?:is|are|was|were)\s+)?no\s+[^.!?\n]{2,35},\s*only\b)",
+    re.I,
+)
+
+
+def antithesis_count(text: str) -> int:
+    """Count balanced contrastive antithesis clichés ('is not X; it is Y', 'not by X, but by Y', 'no X, only Y')."""
+    return len(ANTITHESIS_RE.findall(text))
+
 PROMPT_META_WORDS = frozenset({
     "write", "long", "deeply", "observed", "literary", "essay", "technical", "words",
     "titled", "concrete", "details", "natural", "voice", "paragraphs", "explain", "tone",
@@ -165,6 +191,7 @@ class GrailConfig:
     flat_temp_boost: float = 0.0        # Smooth flat-basin lift when s_bar < 2.15 (subword-split protected)
     hot_temp_cool: float = 0.0          # Smooth upper-ceiling cool when s_bar > 2.68 (two-sided Goldilocks band)
     anti_nominalization: float = 0.0    # Spectral filter suppressing non-prompt Latinate bloat on word-starts
+    anti_antithesis: float = 0.0        # Stateful clause-pivot guard against 'not X; it is Y' / 'not X, but Y' clichés
     use_cliff_flip: bool = True
     use_phave_xtc: bool = True
     use_cliff_xtc: bool = True          # Unified toggle used by MLX (synced with cliff_flip/phave_xtc below)
@@ -203,6 +230,7 @@ class GrailConfig:
             hypotactic_cadence=False,
             flat_temp_boost=0.20,
             hot_temp_cool=0.12,
+            anti_antithesis=1.0,
             max_fork_surp=2.80,
         )
 
@@ -230,6 +258,7 @@ class GrailConfig:
             flat_temp_boost=0.18,
             hot_temp_cool=0.12,
             anti_nominalization=0.50,
+            anti_antithesis=1.0,
             min_para_words=40,
             max_fork_surp=3.10,
         )
@@ -251,6 +280,7 @@ class GrailSCConfig:
     flat_temp_boost: float = 0.20
     hot_temp_cool: float = 0.0
     anti_nominalization: float = 0.0
+    anti_antithesis: float = 0.0
     min_para_words: int = 35
     ns_fast_lam: float = 0.90
     ns_slow_lam: float = 0.80
@@ -280,6 +310,7 @@ class GrailSCConfig:
             flat_temp_boost=0.20,
             hot_temp_cool=0.12,
             anti_nominalization=0.50,
+            anti_antithesis=1.0,
             min_para_words=40,
             max_fork_surp=3.15,
             s1_branches=4,

@@ -7,12 +7,13 @@ to be installed.
 """
 from __future__ import annotations
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 from .common import (
     DEFAULT_NEG_RLHF_SYSTEM,
     GrailConfig,
     GrailSCConfig,
+    antithesis_count,
     auto_document_frame,
     self_echo_score,
     stem_echo_score,
@@ -27,6 +28,7 @@ __all__ = [
     "GrailSCLogitsProcessor",
     "GrailSampler",
     "GrailSCSampler",
+    "antithesis_count",
     "auto_document_frame",
     "dequant_lm_head_norm",
     "self_echo_score",

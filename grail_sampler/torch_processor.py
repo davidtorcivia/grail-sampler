@@ -30,13 +30,18 @@ from typing import Any, Iterable
 import torch
 
 from .common import (
+    ANTITHESIS_COMMA_PIVOTS,
+    ANTITHESIS_HEDGE_WORDS,
+    ANTITHESIS_SEMI_PIVOTS,
     DEFAULT_NEG_RLHF_SYSTEM,
     DISCOURSE_CLICHE_STARTERS,
     FUNC_WORDS,
     LATINATE_NOM_RE,
+    NEGATION_TRIGGERS,
     RLHF_BLOAT_WORDS,
     GrailConfig,
     GrailSCConfig,
+    antithesis_count,
     auto_document_frame,
     decode_vocab_piece,
     extract_prompt_stems,
@@ -129,6 +134,10 @@ class _VocabTables:
         nl_any = torch.zeros(vocab_size, dtype=torch.bool)
         non_latin = torch.zeros(vocab_size, dtype=torch.bool)
         nom_bloat = torch.zeros(vocab_size, dtype=torch.bool)
+        anti_hedge = torch.zeros(vocab_size, dtype=torch.bool)
+        anti_semi = torch.zeros(vocab_size, dtype=torch.bool)
+        anti_comma = torch.zeros(vocab_size, dtype=torch.bool)
+        semi_punct = torch.zeros(vocab_size, dtype=torch.bool)
         eos_mask = torch.zeros(vocab_size, dtype=torch.bool)
 
         exempt_set: set[int] = set()
@@ -181,6 +190,16 @@ class _VocabTables:
             ):
                 nom_bloat[tid] = True
                 nom_tids.add(int(tid))
+            if bool(ws[tid].item()):
+                clean_apos = raw.strip().lower().replace("’", "'")
+                if clean_apos in ANTITHESIS_HEDGE_WORDS:
+                    anti_hedge[tid] = True
+                if clean_apos in ANTITHESIS_SEMI_PIVOTS:
+                    anti_semi[tid] = True
+                if clean_apos in ANTITHESIS_COMMA_PIVOTS:
+                    anti_comma[tid] = True
+            if raw.strip() in (";", "—", "–"):
+                semi_punct[tid] = True
 
         for eid in eos_ids or set():
             if 0 <= eid < vocab_size:
@@ -197,6 +216,10 @@ class _VocabTables:
         self.nl_mask = nl_any.to(device)
         self.non_latin_mask = non_latin.to(device)
         self.nom_mask = nom_bloat.to(device)
+        self.anti_hedge_mask = anti_hedge.to(device)
+        self.anti_semi_mask = anti_semi.to(device)
+        self.anti_comma_mask = anti_comma.to(device)
+        self.semi_punct_mask = semi_punct.to(device)
         self.eos_mask = eos_mask.to(device)
         self.exempt_set = exempt_set
         self.stem5_by_tid = stem5_by_tid
@@ -211,7 +234,8 @@ class _VocabTables:
         pad = torch.zeros(pad_len, dtype=torch.bool, device=dev)
         for attr in (
             "ws_mask", "aj_mask", "ex_mask", "disc_mask", "send_mask", "cext_mask",
-            "emdash_mask", "lead_sp_mask", "nl_mask", "non_latin_mask", "nom_mask", "eos_mask",
+            "emdash_mask", "lead_sp_mask", "nl_mask", "non_latin_mask", "nom_mask",
+            "anti_hedge_mask", "anti_semi_mask", "anti_comma_mask", "semi_punct_mask", "eos_mask",
         ):
             setattr(self, attr, torch.cat([getattr(self, attr), pad], dim=0))
         self.vocab_size = n
@@ -251,6 +275,53 @@ def _build_copy_trigrams_torch(tokenizer: Any, text: str) -> dict[tuple[int, int
     for i in range(len(ids) - 2):
         out.setdefault((int(ids[i]), int(ids[i + 1])), set()).add(int(ids[i + 2]))
     return out
+
+
+def _update_antithesis_state(st: dict[str, Any], piece: str) -> None:
+    """Track clause negation & punctuation pivots for zero-latency antithesis suppression."""
+    if any(ch in piece for ch in (".", "!", "?")) or "\n\n" in piece:
+        st["neg_sent_age"] = -1
+        st["prev_was_neg"] = False
+        st["just_semi_pivot"] = False
+        st["just_comma_pivot"] = False
+        return
+    clean_p = piece.strip().lower().replace("’", "'")
+    if st["neg_sent_age"] >= 0 and piece.startswith((" ", "\n")):
+        st["neg_sent_age"] += 1
+    is_neg = clean_p.endswith("n't") or (
+        clean_p in NEGATION_TRIGGERS and (piece.startswith((" ", "\n")) or piece[:1].isupper())
+    )
+    if is_neg:
+        st["neg_sent_age"] = 0
+        st["prev_was_neg"] = True
+        st["just_semi_pivot"] = False
+        st["just_comma_pivot"] = False
+    else:
+        st["prev_was_neg"] = False
+        st["just_semi_pivot"] = any(ch in piece for ch in (";", "—", "–", ":"))
+        st["just_comma_pivot"] = piece.rstrip().endswith(",")
+
+
+def _apply_antithesis_guard_torch(
+    z_mod: torch.Tensor,
+    st: dict[str, Any],
+    tbl: _VocabTables,
+    strength: float,
+    n_tok: int,
+) -> torch.Tensor:
+    """Apply deterministic pre-Riemann syntax guard against RLHF 'not X; it is Y' / 'not X, but Y' pivots."""
+    if strength <= 0.0:
+        return z_mod
+    neg_age = st["neg_sent_age"]
+    if st["prev_was_neg"]:
+        z_mod = torch.where(tbl.anti_hedge_mask[:n_tok], z_mod - 2.0 * strength, z_mod)
+    if 1 <= neg_age <= 22 and st["just_semi_pivot"]:
+        z_mod = torch.where(tbl.anti_semi_mask[:n_tok], z_mod - 2.6 * strength, z_mod)
+    elif 1 <= neg_age <= 18 and st["just_comma_pivot"]:
+        z_mod = torch.where(tbl.anti_comma_mask[:n_tok], z_mod - 2.2 * strength, z_mod)
+    elif 1 <= neg_age <= 14:
+        z_mod = torch.where(tbl.semi_punct_mask[:n_tok], z_mod - 1.1 * strength, z_mod)
+    return z_mod
 
 
 class GrailLogitsProcessor:
@@ -321,6 +392,10 @@ class GrailLogitsProcessor:
             "prev_sent_vec": None,
             "last_two_ids": (),
             "sub_clamps": 0,
+            "neg_sent_age": -1,
+            "prev_was_neg": False,
+            "just_semi_pivot": False,
+            "just_comma_pivot": False,
         }
 
     def _ingest_last_token(self, nxt: int) -> None:
@@ -362,6 +437,7 @@ class GrailLogitsProcessor:
             st["clause_tok_pos"] = 0
         l2 = st["last_two_ids"]
         st["last_two_ids"] = (int(nxt),) if not l2 else (int(l2[-1]), int(nxt))
+        _update_antithesis_state(st, piece)
         if any(ch in piece for ch in (".", "!", "?")):
             if st["cur_sent_words"] >= 2:
                 st["sent_lens"].append(st["cur_sent_words"])
@@ -481,6 +557,8 @@ class GrailLogitsProcessor:
         in_quotes = st["in_quotes"]
         if st["sent_tok_pos"] <= 1 and not in_quotes:
             z_mod = torch.where(self.tbl.disc_mask[:n_tok], z_mod - 1.9, z_mod)
+        if cfg.anti_antithesis > 0.0 and not in_quotes:
+            z_mod = _apply_antithesis_guard_torch(z_mod, st, self.tbl, cfg.anti_antithesis, n_tok)
 
         if cfg.use_cadence and (not in_quotes) and st["cur_sent_words"] >= 5:
             recent_lens = st["sent_lens"][-2:]
@@ -724,6 +802,10 @@ class GrailSCLogitsProcessor:
             "cur_sent_vec_cnt": 0,
             "prev_sent_vec": None,
             "sub_clamps": 0,
+            "neg_sent_age": -1,
+            "prev_was_neg": False,
+            "just_semi_pivot": False,
+            "just_comma_pivot": False,
         }
 
     def ingest(self, nxt: int) -> None:
@@ -767,6 +849,7 @@ class GrailSCLogitsProcessor:
         st["just_ended_sent"] = False
         l2 = st["last_two_ids"]
         st["last_two_ids"] = (int(nxt),) if not l2 else (int(l2[-1]), int(nxt))
+        _update_antithesis_state(st, piece)
         if any(ch in piece for ch in (".", "!", "?")):
             if st["cur_sent_words"] >= 2:
                 st["sent_lens"].append(st["cur_sent_words"])
@@ -884,6 +967,8 @@ class GrailSCLogitsProcessor:
         in_quotes = st["in_quotes"]
         if st["sent_tok_pos"] <= 1 and not in_quotes:
             z_mod = torch.where(self.tbl.disc_mask[:n_tok], z_mod - 1.9, z_mod)
+        if cfg.anti_antithesis > 0.0 and not in_quotes:
+            z_mod = _apply_antithesis_guard_torch(z_mod, st, self.tbl, cfg.anti_antithesis, n_tok)
         if st["emdash_cool"] > 0:
             z_mod = torch.where(self.tbl.emdash_mask[:n_tok], z_mod - 1.8, z_mod)
         if self.copy_trigrams and len(st["last_two_ids"]) == 2:

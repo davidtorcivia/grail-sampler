@@ -31,7 +31,14 @@ from typing import Any, Callable
 import mlx.core as mx
 import numpy as np
 
-from .common import GrailSCConfig  # noqa: F401 — unified config shared with PyTorch backend
+from .common import (
+    ANTITHESIS_COMMA_PIVOTS,
+    ANTITHESIS_HEDGE_WORDS,
+    ANTITHESIS_RE,
+    ANTITHESIS_SEMI_PIVOTS,
+    NEGATION_TRIGGERS,
+    GrailSCConfig,
+)  # noqa: F401 — unified config shared with PyTorch backend
 
 FUNC_WORDS = {
     "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "for", "with", "by", "from",
@@ -267,6 +274,10 @@ class GrailSCSampler:
         nl_any = np.zeros(V, dtype=bool)
         non_latin = np.zeros(V, dtype=bool)
         nom_bloat = np.zeros(V, dtype=bool)
+        anti_hedge = np.zeros(V, dtype=bool)
+        anti_semi = np.zeros(V, dtype=bool)
+        anti_comma = np.zeros(V, dtype=bool)
+        semi_punct = np.zeros(V, dtype=bool)
         exempt_set: set[int] = set()
         stem_by_tid: dict[int, str] = {}
         stem5_by_tid: dict[int, str] = {}
@@ -318,6 +329,16 @@ class GrailSCSampler:
                 clean in RLHF_BLOAT_WORDS or (len(clean) >= 9 and LATINATE_NOM_RE.match(clean))
             ):
                 nom_bloat[tid] = True
+            if ws[tid]:
+                clean_apos = raw.strip().lower().replace("’", "'")
+                if clean_apos in ANTITHESIS_HEDGE_WORDS:
+                    anti_hedge[tid] = True
+                if clean_apos in ANTITHESIS_SEMI_PIVOTS:
+                    anti_semi[tid] = True
+                if clean_apos in ANTITHESIS_COMMA_PIVOTS:
+                    anti_comma[tid] = True
+            if raw.strip() in (";", "—", "–"):
+                semi_punct[tid] = True
 
         self.ws_mask = mx.array(ws)
         self.aj_mask = mx.array(aj)
@@ -331,6 +352,10 @@ class GrailSCSampler:
         self.non_latin_mask = mx.array(non_latin)
         self.nom_mask = mx.array(nom_bloat)
         self.nom_tids = {int(i) for i in np.flatnonzero(nom_bloat)}
+        self.anti_hedge_mask = mx.array(anti_hedge)
+        self.anti_semi_mask = mx.array(anti_semi)
+        self.anti_comma_mask = mx.array(anti_comma)
+        self.semi_punct_mask = mx.array(semi_punct)
         eos_arr = np.zeros(V, dtype=bool)
         for eid in self.eos_ids:
             if 0 <= eid < V:
@@ -409,6 +434,10 @@ class GrailSCSampler:
             "cur_sent_vec_cnt": 0,
             "prev_sent_vec": None,
             "sub_clamps": 0,
+            "neg_sent_age": -1,
+            "prev_was_neg": False,
+            "just_semi_pivot": False,
+            "just_comma_pivot": False,
         }
 
     def _clone_state(self, st: dict[str, Any]) -> dict[str, Any]:
@@ -435,6 +464,10 @@ class GrailSCSampler:
             "cur_sent_vec_cnt": 0,
             "prev_sent_vec": st["prev_sent_vec"],
             "sub_clamps": st["sub_clamps"],
+            "neg_sent_age": -1,
+            "prev_was_neg": False,
+            "just_semi_pivot": False,
+            "just_comma_pivot": False,
         }
 
     def _build_copy_trigrams(self, anchor_text: str) -> dict[tuple[int, int], set[int]]:
@@ -552,9 +585,20 @@ class GrailSCSampler:
 
         in_quotes = state["in_quotes"]
 
-        # Sentence-Start Discourse-Cliché Firewall + Em-Dash Cooldown + 0.00ms 3-Gram Anchor-Copy Blocker + Hypotactic Cadence
+        # Sentence-Start Discourse-Cliché Firewall + Stateful Anti-Antithesis Pivot Guard + Em-Dash Cooldown
         if state["sent_tok_pos"] <= 1 and not in_quotes:
             z_mod = mx.where(self.disc_mask, z_mod - 1.9, z_mod)
+            cand_pos = z_mod[cand_ids]
+        if cfg.anti_antithesis > 0.0 and not in_quotes:
+            neg_age = state["neg_sent_age"]
+            if state["prev_was_neg"]:
+                z_mod = mx.where(self.anti_hedge_mask, z_mod - 2.0 * cfg.anti_antithesis, z_mod)
+            if 1 <= neg_age <= 22 and state["just_semi_pivot"]:
+                z_mod = mx.where(self.anti_semi_mask, z_mod - 2.6 * cfg.anti_antithesis, z_mod)
+            elif 1 <= neg_age <= 18 and state["just_comma_pivot"]:
+                z_mod = mx.where(self.anti_comma_mask, z_mod - 2.2 * cfg.anti_antithesis, z_mod)
+            elif 1 <= neg_age <= 14:
+                z_mod = mx.where(self.semi_punct_mask, z_mod - 1.1 * cfg.anti_antithesis, z_mod)
             cand_pos = z_mod[cand_ids]
         if state["emdash_cool"] > 0:
             z_mod = mx.where(self.emdash_mask, z_mod - 1.8, z_mod)
@@ -771,6 +815,26 @@ class GrailSCSampler:
         state["just_ended_sent"] = False
         l2 = state["last_two_ids"]
         state["last_two_ids"] = (int(nxt),) if not l2 else (int(l2[-1]), int(nxt))
+        if any(ch in piece for ch in (".", "!", "?")) or "\n\n" in piece:
+            state["neg_sent_age"] = -1
+            state["prev_was_neg"] = False
+            state["just_semi_pivot"] = False
+            state["just_comma_pivot"] = False
+        else:
+            clean_p = piece.strip().lower().replace("’", "'")
+            if state["neg_sent_age"] >= 0 and piece.startswith((" ", "\n")):
+                state["neg_sent_age"] += 1
+            if clean_p.endswith("n't") or (
+                clean_p in NEGATION_TRIGGERS and (piece.startswith((" ", "\n")) or piece[:1].isupper())
+            ):
+                state["neg_sent_age"] = 0
+                state["prev_was_neg"] = True
+                state["just_semi_pivot"] = False
+                state["just_comma_pivot"] = False
+            else:
+                state["prev_was_neg"] = False
+                state["just_semi_pivot"] = any(ch in piece for ch in (";", "—", "–", ":"))
+                state["just_comma_pivot"] = piece.rstrip().endswith(",")
         if any(ch in piece for ch in (".", "!", "?")):
             if state["cur_sent_words"] >= 2:
                 state["sent_lens"].append(state["cur_sent_words"])
@@ -887,6 +951,8 @@ class GrailSCSampler:
                     sc -= 2.5
                 if BAD_OPENER_RE.search(btxt):
                     sc -= 4.5
+                if cfg.anti_antithesis > 0.0 and ANTITHESIS_RE.search(btxt):
+                    sc -= 3.5 * cfg.anti_antithesis
                 if len(btxt) < 20:
                     sc -= 4.0
                 if (not cfg.allow_poetry) and ("\n" in btxt):

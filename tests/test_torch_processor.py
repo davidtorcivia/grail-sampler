@@ -49,6 +49,13 @@ class _DummyTokenizer:
             "tion": 23,           # Mid-word suffix (MUST NOT be flagged in nom_mask)
             " paradigm": 24,      # RLHF bloat word (word-start)
             " drops": 25,         # Plain concrete word
+            " not": 26,
+            " merely": 27,
+            ";": 28,
+            " it": 29,
+            ",": 30,
+            " but": 31,
+            " hangs": 32,
         }
         self._inv = {v: k for k, v in self._vocab.items()}
 
@@ -342,6 +349,79 @@ def test_neg_inf_preservation_padded_vocab_and_anti_nom_guard() -> None:
     assert abs(float(z_out[21].item()) - (-5.0)) < 1e-3
 
 
+def test_anti_antithesis_state_machine_and_reset() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False,
+            anti_antithesis=1.0,
+        ),
+    )
+    proc._prompt_len = 1
+
+    # Stage 1: right after " not" (26) -> " merely" (27) penalized vs " drops" (25)
+    proc._ingest_last_token(26)
+    z1 = torch.full((V,), -6.0)
+    z1[27] = 2.5  # " merely"
+    z1[25] = 2.5  # " drops"
+    out1 = proc._transform_1d(z1)
+    assert float(out1[27].item()) < float(out1[25].item()) - 0.5
+
+    # Stage 2: inside negated clause -> ";" (28) itself is mildly damped; after ";", " it" (29) is penalized vs " hangs" (32)
+    proc._ingest_last_token(15)  # " apple" (neg_sent_age -> 1)
+    z_semi = torch.full((V,), -6.0)
+    z_semi[28] = 2.5  # ";"
+    z_semi[25] = 2.5  # " drops"
+    out_semi = proc._transform_1d(z_semi)
+    assert float(out_semi[28].item()) < float(out_semi[25].item()) - 0.5
+
+    proc._ingest_last_token(28)  # ";" (just_semi_pivot -> True)
+    z2 = torch.full((V,), -6.0)
+    z2[29] = 2.5  # " it"
+    z2[32] = 2.5  # " hangs"
+    out2 = proc._transform_1d(z2)
+    assert float(out2[29].item()) < float(out2[32].item()) - 0.6
+
+    # Stage 3: after negated clause + "," (30) -> " but" (31) penalized vs " drops" (25)
+    proc._ingest_last_token(16)  # " orchard"
+    proc._ingest_last_token(30)  # ","
+    z3 = torch.full((V,), -6.0)
+    z3[31] = 2.5  # " but"
+    z3[25] = 2.5  # " drops"
+    out3 = proc._transform_1d(z3)
+    assert float(out3[31].item()) < float(out3[25].item()) - 0.5
+
+    # Quote exemption: inside quotes, antithesis guard stays silent
+    proc.state["in_quotes"] = True
+    out_q = proc._transform_1d(z3)
+    assert abs(float(out_q[31].item()) - float(out_q[25].item())) < 1e-4
+    proc.state["in_quotes"] = False
+
+    # Stage 4: after sentence end "." (17) -> state resets, "," + " but" is NOT penalized!
+    proc._ingest_last_token(17)
+    proc._ingest_last_token(15)
+    proc._ingest_last_token(30)
+    out4 = proc._transform_1d(z3)
+    assert abs(float(out4[31].item()) - float(out4[25].item())) < 1e-4
+
+    # Stage 5: explicit proc.reset() clears armed negation state completely
+    proc._ingest_last_token(26)
+    assert proc.state["prev_was_neg"] is True and proc.state["neg_sent_age"] == 0
+    proc.reset()
+    assert proc.state["prev_was_neg"] is False and proc.state["neg_sent_age"] == -1
+    out_rst = proc._transform_1d(z1)
+    assert abs(float(out_rst[27].item()) - float(out_rst[25].item())) < 1e-4
+
+    # Regex counter parity (including uncontracted "does not X; it Y")
+    from grail_sampler import antithesis_count
+    assert antithesis_count("It does not circulate; it hangs.") == 1
+    assert antithesis_count("The difference is not just software logic; it is silicon.") == 1
+    assert antithesis_count("B-trees keep hot pages close together in RAM.") == 0
+
+
 def test_presets_and_helpers() -> None:
     g_gold = GrailConfig.goldilocks()
     assert g_gold.flat_temp_boost == 0.20 and g_gold.hot_temp_cool == 0.12 and g_gold.adaptive_cliff_xtc is True
@@ -387,6 +467,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_neg_inf_preservation_padded_vocab_and_anti_nom_guard(self) -> None:
         test_neg_inf_preservation_padded_vocab_and_anti_nom_guard()
+
+    def test_anti_antithesis_state_machine_and_reset(self) -> None:
+        test_anti_antithesis_state_machine_and_reset()
 
     def test_presets_and_helpers(self) -> None:
         test_presets_and_helpers()
