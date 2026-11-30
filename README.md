@@ -147,14 +147,14 @@ sc.ingest(nxt)
 | `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `min_para_words=40` |
 | `GrailSCConfig.stock_technical()` | Dual-stream self-contrastive stock RLHF technical prose | `alpha=0.85`, `jsd_tau=0.05`, `kl_budget=0.38`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0` |
 
-### Eliminating Contrastive `"not X; it is Y"` Antithesis (`v0.6.0` + Prompt Hygiene)
+### Prompt Hygiene
 
-Contrastive RLHF templates (*"The difference is not just X; it is Y"*, *"It does not circulate; it hangs"*) come from **both** prompt framing and unguarded decoder pivots:
+Prompt framing interacts strongly with logit-space decoding—especially on stock RLHF chat models:
 
-1. **Never use "pink-elephant" negative instructions:** Writing *"Avoid balanced antithesis ('is not X; it is Y')"* in a system prompt primes that exact pattern straight into attention. Removing that single sentence in our Step 91b A/B test on stock `Qwen3.6-35B-A3B` dropped opening antithesis hits from **`3 → 0`**. Describe the voice positively instead (*"Write plain, direct declarative sentences grounded in concrete mechanisms"*).
-2. **Avoid binary `"X vs. Y"` adversarial prompts when you want natural exposition:** Prompts structured as *"Why X Still Beats Y"* invite `"not because of X, but because of Y"` thesis pivots.
-3. **Bypass chat-role collapse when possible:** Using `auto_document_frame` (role-free document continuation) strips assistant-mode RLHF rhetoric and is what unlocks `81.7%–97.1%` `Mesmer-9B` human scores on 100% stock weights.
-4. **Keep `anti_antithesis=1.0` enabled (default in `v0.6.0` presets):** When a stock model still fires an unprompted negation-to-pivot cliché outside quotation marks, `GRAIL`'s stateful pre-Riemann guard gently damps `not merely/just/simply` and `; it / — rather / , instead` pivots right on the logits—staying `100%` silent on clean prose while cutting `ModB0` from `87.5% → 5.8%` when an antithesis pivot attempts to fire (Step 91).
+1. **Skip "pink-elephant" negative rules:** Telling a model *"Avoid balanced antithesis ('is not X; it is Y')"* or listing forbidden words puts those exact constructions into attention. Removing that single negative line in Step 91b dropped opening antithesis hits on stock `Qwen3.6-35B-A3B` from **`3 → 0`**. State the desired voice positively instead (*"Write plain, direct declarative sentences grounded in concrete mechanisms"*).
+2. **Avoid binary `"X vs. Y"` framing for open exposition:** Adversarial thesis prompts (*"Why X Still Beats Y"*) push models into repetitive `"not because of X, but because of Y"` rhetorical pivots. Frame around concrete mechanisms, scenes, or trade-offs.
+3. **Bypass chat-role collapse when possible:** Role-free document continuation (`auto_document_frame`) avoids Law 5 assistant-mode collapse and is what unlocks `81.7%–97.1%` `Mesmer-9B` human scores on 100% stock weights.
+4. **Keep `anti_antithesis=1.0` on (default in `v0.6.0`):** Acts as a lightweight backstop when a model still fires unprompted `not merely/just/simply` or `; it / — rather` pivots outside quotes, staying silent on clean prose.
 
 ---
 
