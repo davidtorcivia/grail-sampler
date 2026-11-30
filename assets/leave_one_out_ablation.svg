@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="920" height="410" viewBox="0 0 920 410" role="img">
   <rect x="0.5" y="0.5" width="919" height="409" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
-  <text x="32" y="38" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0F172A">Leave-One-Out Ablation (Step 67, 56 Essays): Why Cliff-Flip + XTC Must Be Adaptive</text>
-  <text x="32" y="58" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569">Removing one GRAIL pillar at a time on a collapsed stock RLHF model (left) vs. an unaligned high-tail prose model (right).</text>
+  <text x="32" y="38" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0F172A">Leave-One-Out Ablation (56 Essays): Why Entropy Gating Must Be Adaptive</text>
+  <text x="32" y="58" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569">Removing one GRAIL component at a time on a flat RLHF model (left) vs. an expressive high-tail model (right).</text>
   <text x="32" y="88" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#0F172A">Stock Qwen3-4B — Desklib AI% (Lower Better)</text>
   <text x="155" y="128.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#0F172A">full_grail</text>
   <rect x="165" y="110.0" width="160.2" height="26" rx="3" fill="#2563EB"/>
@@ -14,7 +14,7 @@
   <text x="155" y="222.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#0F172A">no_stem_anti_echo</text>
   <rect x="165" y="204.0" width="146.6" height="26" rx="3" fill="#D97706"/>
   <text x="317.6" y="221.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">42.3%</text>
-  <text x="359.6" y="221.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">stEcho +27%</text>
+  <text x="359.6" y="221.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">Stem echo +27%</text>
   <text x="155" y="269.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#0F172A">no_basin_fork</text>
   <rect x="165" y="251.0" width="209.4" height="26" rx="3" fill="#DC2626"/>
   <text x="380.4" y="268.0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">60.4%</text>
