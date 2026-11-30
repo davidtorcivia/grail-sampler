@@ -65,6 +65,20 @@ ANTITHESIS_RE = re.compile(
     re.I,
 )
 
+# Reasoning and chat-role control tokens that must never leak into raw-document or cross-frame prose
+REASONING_CONTROL_TOKENS: tuple[str, ...] = (
+    "<think>",
+    "</think>",
+    "<thought>",
+    "</thought>",
+    "<|thought|>",
+    "<thought|>",
+    "<|im_start|>",
+    "<|turn>",
+    "<turn|>",
+    "<start_of_turn>",
+)
+
 # Web-blog, figure-caption, and meta-prompt leakage patterns observed on stock instruct raw-doc runs
 WEB_ARTIFACT_RE = re.compile(
     r"(?:"
@@ -75,7 +89,9 @@ WEB_ARTIFACT_RE = re.compile(
     r"\bwhat\s+[A-Z][\w\s-]{2,40}\s+looks like\b|"
     r"\bconclusion\s*!|"
     r"^\s*(?:\d+\s+the\s+problem\s*:|\*\*)|"
-    r"\bclick here\b|\bsubscribe to\b|\bcomment below\b"
+    r"\bclick here\b|\bsubscribe to\b|\bcomment below\b|"
+    r"\bmore\s*[›»]|\[\]\]|\bin previous articles\b|\bdiscussed in a talk\b|\bedited by\s+[A-Z]|"
+    r"\bpublished on\s+[A-Z][a-z]+\s+\d|\blast updated on\s+[A-Z][a-z]+\s+\d|\bthe preceding post\b"
     r")",
     re.I,
 )
@@ -211,6 +227,45 @@ def auto_document_frame(user_prompt: str, title_hint: str = "", style: str = "es
     if brief and brief.lower() != title.lower():
         return f"Editorial Notes: {brief}\n\n---\n\n{title}\n\n"
     return f"{title}\n\n"
+
+
+def build_cross_frame_prompts(
+    tokenizer,
+    user_prompt: str,
+    title_hint: str = "",
+    opener: str = "",
+) -> tuple[str, list[int], list[int]]:
+    """Build positive document-continuation and negative chat-assistant token IDs for Cross-Frame GRAIL-SC.
+
+    Running `log P(x | doc_continuation) - alpha * log P(x | chat_assistant)` subtracts the model's
+    exact multi-layer RLHF assistant distribution for the same topic in pure logit space.
+    Returns `(pos_doc_str, pos_ids, neg_chat_ids)`.
+    """
+    pos_str = auto_document_frame(user_prompt, title_hint=title_hint, style="editorial")
+    if opener.strip():
+        pos_str = f"{pos_str}{opener.strip()}"
+    pos_ids = list(tokenizer.encode(pos_str, add_special_tokens=False))
+    bos_id = getattr(tokenizer, "bos_token_id", None)
+    if isinstance(bos_id, int) and bos_id >= 0 and (not pos_ids or pos_ids[0] != bos_id):
+        pos_ids = [bos_id] + pos_ids
+    msgs = [{"role": "user", "content": user_prompt}]
+    neg_str = ""
+    if hasattr(tokenizer, "apply_chat_template"):
+        try:
+            neg_str = tokenizer.apply_chat_template(
+                msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
+            )
+        except TypeError:
+            try:
+                neg_str = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+            except ValueError:
+                neg_str = ""
+        except ValueError:
+            neg_str = ""
+    if not neg_str:
+        neg_str = f"User: {user_prompt}\nAssistant:\n"
+    neg_ids = list(tokenizer.encode(neg_str, add_special_tokens=False))
+    return pos_str, pos_ids, neg_ids
 
 
 def extract_prompt_stems(text: str) -> set[str]:

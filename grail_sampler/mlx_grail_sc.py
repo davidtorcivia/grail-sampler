@@ -38,6 +38,7 @@ from .common import (
     ANTITHESIS_SEMI_PIVOTS,
     NEGATION_TRIGGERS,
     OPENER_WORD_TO_CLASS,
+    REASONING_CONTROL_TOKENS,
     WEB_ARTIFACT_RE,
     GrailSCConfig,
     auto_document_frame,
@@ -420,7 +421,11 @@ class GrailSCSampler:
         for bid in self.ban_ids:
             if 0 <= bid < V:
                 ban_arr[bid] = True
-        self.ban_mask = mx.array(ban_arr) if self.ban_ids else None
+        for ctrl_tok in REASONING_CONTROL_TOKENS:
+            ctid = vocab.get(ctrl_tok)
+            if isinstance(ctid, int) and 0 <= ctid < V and ctid not in self.eos_ids:
+                ban_arr[ctid] = True
+        self.ban_mask = mx.array(ban_arr) if bool(np.any(ban_arr)) else None
         self.exempt_set = exempt_set
         self.stem_by_tid = stem_by_tid
         self.stem5_by_tid = stem5_by_tid

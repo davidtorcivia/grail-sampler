@@ -586,6 +586,54 @@ def test_v08_tail_floor_and_probe_temp() -> None:
     assert ed == "B-Tree Page Locality\n\n"
 
 
+def test_v010_cross_frame_control_ban_and_fp16_proj() -> None:
+    from grail_sampler import REASONING_CONTROL_TOKENS, build_cross_frame_prompts
+
+    class _CtrlTok(_DummyTokenizer):
+        def __init__(self) -> None:
+            super().__init__()
+            self.bos_token_id = 99
+            self._vocab["<bos>"] = 99
+            self._vocab["<think>"] = 34
+            self._vocab["<|im_start|>"] = 35
+
+        def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False):
+            return f"<|im_start|>user\n{msgs[0]['content']}<|im_end|>\n<|im_start|>assistant\n"
+
+    tok = _CtrlTok()
+    pos_str, pos_ids, neg_ids = build_cross_frame_prompts(
+        tok, "Explain wild yeast in sourdough.", title_hint="Wild Yeast in Hearth Bread"
+    )
+    assert pos_str == "Wild Yeast in Hearth Bread\n\n"
+    assert pos_ids[0] == 99  # <bos> prepended automatically when tokenizer defines bos_token_id
+    assert len(neg_ids) > 0
+    assert "<think>" in REASONING_CONTROL_TOKENS
+
+    V = 100
+    w = torch.randn(V, 32)
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig.goldilocks(), proj_dim=16, lm_dtype=torch.float16,
+    )
+    assert proc.lm_norm is not None and proc.lm_norm.dtype == torch.float16 and proc.lm_norm.shape == (V, 16)
+    z = torch.full((V,), -4.0)
+    z[15] = 2.0
+    z[34] = 8.0  # <think> must be masked to -inf
+    z[35] = 8.0  # <|im_start|> must be masked to -inf
+    out = proc._transform_1d(z)
+    assert torch.isneginf(out[34]) and torch.isneginf(out[35])
+    assert torch.isfinite(out[15])
+
+    sc = GrailSCLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailSCConfig.stock_technical(), proj_dim=16, lm_dtype=torch.float16,
+    )
+    assert sc.lm_norm is not None and sc.lm_norm.dtype == torch.float16
+    out_sc, _ = sc.step_logits(z, z.clone())
+    assert torch.isneginf(out_sc[34]) and torch.isneginf(out_sc[35])
+    assert torch.isfinite(out_sc[15])
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -625,6 +673,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_v08_tail_floor_and_probe_temp(self) -> None:
         test_v08_tail_floor_and_probe_temp()
+
+    def test_v010_cross_frame_control_ban_and_fp16_proj(self) -> None:
+        test_v010_cross_frame_control_ban_and_fp16_proj()
 
 
 if __name__ == "__main__":

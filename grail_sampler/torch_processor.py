@@ -39,6 +39,7 @@ from .common import (
     LATINATE_NOM_RE,
     NEGATION_TRIGGERS,
     OPENER_WORD_TO_CLASS,
+    REASONING_CONTROL_TOKENS,
     RLHF_BLOAT_WORDS,
     GrailConfig,
     GrailSCConfig,
@@ -78,6 +79,7 @@ def _normalize_lm_head_torch(
     device: torch.device,
     proj_dim: int | None = None,
     seed: int = 0,
+    dtype: torch.dtype | None = None,
 ) -> torch.Tensor:
     """Return L2-normalized [V, D] (or JL-projected [V, proj_dim]) unembedding rows on `device`."""
     w = lm_head_weight.detach().to(device=device, dtype=torch.float32)
@@ -85,7 +87,10 @@ def _normalize_lm_head_torch(
         gen = torch.Generator(device="cpu").manual_seed(seed)
         r_mat = (torch.randn((int(w.shape[1]), int(proj_dim)), generator=gen, dtype=torch.float32) / math.sqrt(int(proj_dim))).to(device)
         w = w @ r_mat
-    return w / torch.clamp(torch.norm(w, dim=-1, keepdim=True), min=1e-8)
+    w = w / torch.clamp(torch.norm(w, dim=-1, keepdim=True), min=1e-8)
+    if dtype is not None:
+        w = w.to(dtype=dtype)
+    return w
 
 
 def riemann_compose_torch(
@@ -95,16 +100,16 @@ def riemann_compose_torch(
 ) -> torch.Tensor:
     """Branchless Fisher-Rao Gram-Schmidt composition inside an exact 2nd-order KL trust region."""
     finite = torch.isfinite(z_base)
-    if not bool(torch.any(finite).item()):
-        return z_base
-
-    lp = z_base - torch.logsumexp(z_base, dim=-1)
-    p = torch.where(finite, torch.exp(lp), torch.zeros_like(z_base))
+    has_fin = torch.any(finite)
+    zeros = torch.zeros_like(z_base)
+    z_safe_lse = torch.where(finite, z_base, torch.full_like(z_base, -1e9))
+    lp = z_safe_lse - torch.logsumexp(z_safe_lse, dim=-1)
+    p = torch.where(finite, torch.exp(lp), zeros)
     p = p / torch.clamp(torch.sum(p), min=1e-12)
 
     need_orth_z = any(orth for _, w, orth in deltas if w != 0.0)
     if need_orth_z:
-        z_safe = torch.where(finite, z_base, torch.zeros_like(z_base))
+        z_safe = torch.where(finite, z_base, zeros)
         z_cent = _fisher_center(p, z_safe)
         z_var = _fisher_cov(p, z_cent, z_cent)
         z_var_ok = z_var > 1e-6
@@ -114,7 +119,6 @@ def riemann_compose_torch(
         z_var_ok = None
 
     basis: list[tuple[torch.Tensor, torch.Tensor]] = []
-    zeros = torch.zeros_like(z_base)
     one = torch.ones((), device=z_base.device, dtype=z_base.dtype)
     total = torch.zeros_like(z_base)
 
@@ -137,7 +141,8 @@ def riemann_compose_torch(
     tot_norm = torch.sqrt(torch.clamp(_fisher_cov(p, total, total), min=0.0))
     max_rad = math.sqrt(max(1e-6, 2.0 * kl_budget))
     clip_scale = torch.clamp(max_rad / torch.clamp(tot_norm, min=1e-6), max=1.0)
-    return torch.where(finite, z_base + clip_scale * total, z_base)
+    out = torch.where(finite, z_base + clip_scale * total, z_base)
+    return torch.where(has_fin, out, z_base)
 
 
 class _VocabTables:
@@ -162,6 +167,7 @@ class _VocabTables:
         anti_comma = torch.zeros(vocab_size, dtype=torch.bool)
         semi_punct = torch.zeros(vocab_size, dtype=torch.bool)
         eos_mask = torch.zeros(vocab_size, dtype=torch.bool)
+        control_mask = torch.zeros(vocab_size, dtype=torch.bool)
         stem5_id = torch.zeros(vocab_size, dtype=torch.long)
         opener_cls = torch.zeros(vocab_size, dtype=torch.long)
 
@@ -241,9 +247,14 @@ class _VocabTables:
             if raw.strip() in (";", "—", "–"):
                 semi_punct[tid] = True
 
-        for eid in eos_ids or set():
+        eos_set = eos_ids or set()
+        for eid in eos_set:
             if 0 <= eid < vocab_size:
                 eos_mask[eid] = True
+        for ctrl_tok in REASONING_CONTROL_TOKENS:
+            ctid = vocab.get(ctrl_tok)
+            if isinstance(ctid, int) and 0 <= ctid < vocab_size and ctid not in eos_set:
+                control_mask[ctid] = True
 
         self.ws_mask = ws.to(device)
         self.aj_mask = aj.to(device)
@@ -262,6 +273,8 @@ class _VocabTables:
         self.anti_comma_mask = anti_comma.to(device)
         self.semi_punct_mask = semi_punct.to(device)
         self.eos_mask = eos_mask.to(device)
+        self.control_mask = control_mask.to(device)
+        self.has_control_ban = bool(torch.any(control_mask).item())
         self.stem5_id = stem5_id.to(device)
         self.opener_cls = opener_cls.to(device)
         self.n_stems = len(stem5_to_idx) + 1
@@ -281,7 +294,7 @@ class _VocabTables:
         for attr in (
             "ws_mask", "aj_mask", "ex_mask", "disc_mask", "send_mask", "cext_mask",
             "emdash_mask", "colon_semi_mask", "lead_sp_mask", "nl_mask", "non_latin_mask", "nom_mask",
-            "anti_hedge_mask", "anti_semi_mask", "anti_comma_mask", "semi_punct_mask", "eos_mask",
+            "anti_hedge_mask", "anti_semi_mask", "anti_comma_mask", "semi_punct_mask", "eos_mask", "control_mask",
         ):
             setattr(self, attr, torch.cat([getattr(self, attr), pad], dim=0))
         pad_i = torch.zeros(pad_len, dtype=torch.long, device=dev)
@@ -309,7 +322,7 @@ def _build_q_basis_torch(
             uniq.append(tid)
     if not uniq:
         return None
-    vecs = lm_norm[torch.tensor(uniq, device=device, dtype=torch.long)]
+    vecs = lm_norm[torch.tensor(uniq, device=device, dtype=torch.long)].to(torch.float32)
     _, s, vh = torch.linalg.svd(vecs, full_matrices=False)
     keep = s > 1e-3
     if not bool(torch.any(keep).item()):
@@ -450,14 +463,20 @@ class GrailLogitsProcessor:
         eos_ids: Iterable[int] | None = None,
         vocab_size: int | None = None,
         proj_dim: int | None = None,
+        lm_dtype: torch.dtype | None = None,
     ):
         self.tok = tokenizer
         self.cfg = cfg or GrailConfig()
         self.device = torch.device(device) if device is not None else (
             lm_head_weight.device if lm_head_weight is not None else torch.device("cpu")
         )
+        eff_lm_dtype = lm_dtype
+        if eff_lm_dtype is None and proj_dim is not None and self.device.type != "cpu":
+            eff_lm_dtype = torch.float16
         if lm_head_weight is not None:
-            self.lm_norm: torch.Tensor | None = _normalize_lm_head_torch(lm_head_weight, self.device, proj_dim=proj_dim)
+            self.lm_norm: torch.Tensor | None = _normalize_lm_head_torch(
+                lm_head_weight, self.device, proj_dim=proj_dim, dtype=eff_lm_dtype
+            )
             self.vocab_size = int(self.lm_norm.shape[0])
         else:
             self.lm_norm = None
@@ -473,6 +492,9 @@ class GrailLogitsProcessor:
         p_alphas = [c for c in prompt_text if c.isalpha()]
         self.prompt_is_latin = (not p_alphas) or (sum(1 for c in p_alphas if ord(c) < 0x0250) / len(p_alphas) > 0.85)
         self.idx_6 = torch.arange(6, device=self.device, dtype=torch.long)
+        self._neg_inf = torch.tensor(float("-inf"), device=self.device, dtype=torch.float32)
+        self._zero = torch.tensor(0.0, device=self.device, dtype=torch.float32)
+        self._idx_96 = torch.arange(96, device=self.device, dtype=torch.long)
         self.copy_trigrams = _build_copy_trigrams_torch(tokenizer, anchor_copy_text) or None
         self.rng = torch.Generator(device="cpu").manual_seed(self.cfg.seed)
         self.reset()
@@ -582,7 +604,7 @@ class GrailLogitsProcessor:
         if nxt not in self.tbl.exempt_set:
             _update_content_counters_torch(st, self.tbl, nxt)
             if self.lm_norm is not None and 0 <= nxt < self.lm_norm.shape[0]:
-                u_new = self.lm_norm[nxt]
+                u_new = self.lm_norm[nxt].to(torch.float32)
                 st["cur_sent_vec_sum"] = u_new if st["cur_sent_vec_sum"] is None else (st["cur_sent_vec_sum"] + u_new)
                 st["cur_sent_vec_cnt"] += 1
                 ef, es = st["ema_fast"], st["ema_slow"]
@@ -603,6 +625,8 @@ class GrailLogitsProcessor:
         self._last_base_lp = z - lse_base
 
         z_mod = z.clone()
+        if self.tbl.has_control_ban:
+            z_mod = torch.where(self.tbl.control_mask[: z_mod.numel()], self._neg_inf, z_mod)
         if self.prompt_is_latin:
             z_mod = torch.where(self.tbl.non_latin_mask[: z_mod.numel()], z_mod - 12.0, z_mod)
         if self.copy_trigrams and len(st["last_two_ids"]) == 2:
@@ -616,21 +640,23 @@ class GrailLogitsProcessor:
         cand_vals, cand_ids = torch.topk(z_mod, k=k, largest=True, sorted=True)
         finite_k = torch.isfinite(cand_vals)
         lp_k = cand_vals - torch.logsumexp(cand_vals, dim=-1)
-        p_k = torch.where(finite_k, torch.exp(lp_k), torch.zeros_like(cand_vals))
-        safe_lp = torch.where(finite_k, lp_k, torch.zeros_like(lp_k))
-        H = float(-torch.sum(p_k * safe_lp).item())
-        V = float(torch.sum(p_k * ((-safe_lp - H) ** 2)).item())
-        ws_mass = float(torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, torch.zeros_like(p_k))).item())
-        top1_is_ws = bool(self.tbl.ws_mask[cand_ids[0]].item())
+        p_k = torch.where(finite_k, torch.exp(lp_k), self._zero)
+        safe_lp = torch.where(finite_k, lp_k, self._zero)
+        H_t = -torch.sum(p_k * safe_lp)
+        V_t = torch.sum(p_k * ((-safe_lp - H_t) ** 2))
+        ws_mass_t = torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, self._zero))
+        top1_ws_t = self.tbl.ws_mask[cand_ids[0]].to(torch.float32)
+        # Single device->host sync for all four summary scalars
+        H, V, ws_mass, top1_ws_f = torch.stack((H_t, V_t, ws_mass_t, top1_ws_t)).tolist()
+        top1_is_ws = top1_ws_f > 0.5
 
         # 1. Word-Boundary vs. Subword-Continuation Tail Split
         if cfg.use_subword_split and (not top1_is_ws) and ws_mass < 0.20:
             st["sub_clamps"] += 1
-            top_m = torch.max(z_mod)
+            top_m = cand_vals[0]
             keep = (z_mod >= (top_m + math.log(cfg.subword_min_p))) & (~self.tbl.nl_mask[: z_mod.numel()])
-            if not bool(torch.any(keep).item()):
-                keep = z_mod == top_m
-            out_sub = torch.where(keep, z_mod / cfg.subword_temp, torch.tensor(float("-inf"), device=self.device))
+            keep = torch.where(torch.any(keep), keep, z_mod == top_m)
+            out_sub = torch.where(keep, z_mod / cfg.subword_temp, self._neg_inf)
             return out_sub.to(device=scores_1d.device, dtype=scores_1d.dtype)
 
         n_tok = z_mod.numel()
@@ -708,7 +734,7 @@ class GrailLogitsProcessor:
 
         cand_vals = z_mod[cand_ids]
 
-        # 3. Self-Adaptive Split-Support Cliff-Flip on top-6 head
+        # 3. Self-Adaptive Split-Support Cliff-Flip on top-6 head (branchless on GPU)
         if cfg.use_cliff_flip and allow_cf_xtc and (not in_quotes) and thermo_gain >= 0.5 and k >= 6:
             p0, p1 = p_k[0], p_k[1]
             r12 = p1 / torch.clamp(p0, min=1e-12)
@@ -720,17 +746,15 @@ class GrailLogitsProcessor:
                 (p0 > 1e-9) & (p1 > 1e-9) & (p0 <= p0_cap) & (~(t0_ex & (p0 > 0.72)))
                 & (r12 >= r12_min) & (r12 <= 0.85) & (m5 >= 0.82)
             )
-            if bool(fire.item()):
-                beta = 0.45 if thermo_gain > 1.1 else 0.52
-                above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
-                hmask6 = (torch.cumsum((~above).to(torch.int32), dim=0) == 0) & torch.isfinite(cand_vals[:6])
-                z6 = cand_vals[:6]
-                neg_inf = torch.tensor(float("-inf"), device=self.device)
-                z_h = torch.where(hmask6, z6, neg_inf)
-                z_hf = torch.where(hmask6, beta * z6, neg_inf)
-                sh = torch.logsumexp(z_h, dim=0) - torch.logsumexp(z_hf, dim=0)
-                z6_new = torch.where(hmask6, beta * z6 + sh, z6)
-                cand_vals = torch.cat([z6_new, cand_vals[6:]], dim=0)
+            beta = 0.45 if thermo_gain > 1.1 else 0.52
+            above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
+            hmask6 = (torch.cumsum((~above).to(torch.int32), dim=0) == 0) & torch.isfinite(cand_vals[:6])
+            z6 = cand_vals[:6]
+            z_h = torch.where(hmask6, z6, self._neg_inf)
+            z_hf = torch.where(hmask6, beta * z6, self._neg_inf)
+            sh = torch.logsumexp(z_h, dim=0) - torch.logsumexp(z_hf, dim=0)
+            z6_new = torch.where(fire & hmask6, beta * z6 + sh, z6)
+            cand_vals = torch.cat([z6_new, cand_vals[6:]], dim=0)
 
         # 4. Vectorized GPU Split-Scale Stem Anti-Echo + Nullspace-Repel + Anti-Nominalization + Syntax Opener Anti-Echo
         tangent_deltas: list[tuple[torch.Tensor, float, bool]] = []
@@ -739,7 +763,7 @@ class GrailLogitsProcessor:
             if self.lm_norm is not None:
                 valid_emb = cand_ids < self.lm_norm.shape[0]
                 safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
-                cand_emb = self.lm_norm[safe_cids]
+                cand_emb = self.lm_norm[safe_cids].to(torch.float32)
                 for ema_key, lam_base, tau_c, orth_q in (
                     ("ema_fast", 1.25, 0.38, False),
                     ("ema_slow", 0.95, 0.42, True),
@@ -786,7 +810,7 @@ class GrailLogitsProcessor:
             u_unit = torch.where(psv_n > 0.05, u_psv / torch.clamp(psv_n, min=1e-8), torch.zeros_like(u_psv))
             valid_emb = cand_ids < self.lm_norm.shape[0]
             safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
-            cos_psv = self.lm_norm[safe_cids] @ u_unit
+            cos_psv = self.lm_norm[safe_cids].to(torch.float32) @ u_unit
             d_vel = -torch.where(
                 ex_cand | (~valid_emb),
                 torch.zeros_like(cos_psv),
@@ -817,24 +841,23 @@ class GrailLogitsProcessor:
         if tangent_deltas:
             cand_vals = riemann_compose_torch(cand_vals, tangent_deltas, kl_budget=cfg.kl_budget)
 
-        # 5. Self-Adaptive / Clause-Phase-Gated PhaVE-XTC
+        # 5. Self-Adaptive / Clause-Phase-Gated PhaVE-XTC (100% vectorized on GPU, zero .tolist())
         xtc_p = 0.32 * thermo_gain if (cfg.use_phave_xtc and allow_xtc_here and thermo_gain >= 0.5) else 0.0
         if xtc_p > 0.0 and (not in_quotes) and V >= 1.35 and H >= 0.90:
-            p2 = torch.where(torch.isfinite(cand_vals), torch.exp(cand_vals - torch.logsumexp(cand_vals, dim=-1)), torch.zeros_like(cand_vals)).tolist()
-            cids_list = cand_ids.tolist()
-            order2 = sorted(range(len(p2)), key=lambda idx: -p2[idx])
-            above = [idx for idx in order2 if p2[idx] >= 0.14 and cids_list[idx] not in self.tbl.exempt_set]
-            if len(above) >= 2 and float(torch.rand(1, generator=self.rng).item()) < min(0.50, xtc_p):
-                dx = torch.zeros_like(cand_vals)
-                for idx in above[:-1]:
-                    dx[idx] = -6.0
-                cand_vals = cand_vals + dx
+            if float(torch.rand(1, generator=self.rng).item()) < min(0.50, xtc_p):
+                fin2 = torch.isfinite(cand_vals)
+                p2 = torch.where(fin2, torch.exp(cand_vals - torch.logsumexp(cand_vals, dim=-1)), self._zero)
+                elig = (p2 >= 0.14) & (~ex_cand)
+                n_elig = torch.sum(elig)
+                keep_idx = torch.argmin(torch.where(elig, p2, torch.full_like(p2, 2.0)))
+                to_drop = elig & (self._idx_96[:k] != keep_idx) & (n_elig >= 2)
+                cand_vals = torch.where(to_drop, cand_vals - 6.0, cand_vals)
 
         # Write modified top-k directly back into FULL UNCLIPPED vocabulary logits (preserves -inf without NaN!)
         z_mod[cand_ids] = cand_vals
         if cfg.tail_floor_nats > 0.0:
             floor_cut = torch.max(cand_vals) - cfg.tail_floor_nats
-            z_mod = torch.where(z_mod >= floor_cut, z_mod, torch.tensor(float("-inf"), device=self.device))
+            z_mod = torch.where(z_mod >= floor_cut, z_mod, self._neg_inf)
         return (z_mod / eff_temp).to(device=scores_1d.device, dtype=scores_1d.dtype)
 
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
@@ -870,14 +893,20 @@ class GrailSCLogitsProcessor:
         eos_ids: Iterable[int] | None = None,
         vocab_size: int | None = None,
         proj_dim: int | None = None,
+        lm_dtype: torch.dtype | None = None,
     ):
         self.tok = tokenizer
         self.cfg = cfg or GrailSCConfig()
         self.device = torch.device(device) if device is not None else (
             lm_head_weight.device if lm_head_weight is not None else torch.device("cpu")
         )
+        eff_lm_dtype = lm_dtype
+        if eff_lm_dtype is None and proj_dim is not None and self.device.type != "cpu":
+            eff_lm_dtype = torch.float16
         if lm_head_weight is not None:
-            self.lm_norm: torch.Tensor | None = _normalize_lm_head_torch(lm_head_weight, self.device, proj_dim=proj_dim)
+            self.lm_norm: torch.Tensor | None = _normalize_lm_head_torch(
+                lm_head_weight, self.device, proj_dim=proj_dim, dtype=eff_lm_dtype
+            )
             self.vocab_size = int(self.lm_norm.shape[0])
         else:
             self.lm_norm = None
@@ -893,6 +922,8 @@ class GrailSCLogitsProcessor:
         p_alphas = [c for c in prompt_text if c.isalpha()]
         self.prompt_is_latin = (not p_alphas) or (sum(1 for c in p_alphas if ord(c) < 0x0250) / len(p_alphas) > 0.85)
         self.idx_6 = torch.arange(6, device=self.device, dtype=torch.long)
+        self._neg_inf = torch.tensor(float("-inf"), device=self.device, dtype=torch.float32)
+        self._zero = torch.tensor(0.0, device=self.device, dtype=torch.float32)
         self.copy_trigrams = _build_copy_trigrams_torch(tokenizer, anchor_copy_text) or None
         self.reset()
 
@@ -1004,7 +1035,7 @@ class GrailSCLogitsProcessor:
         if nxt not in self.tbl.exempt_set:
             _update_content_counters_torch(st, self.tbl, nxt)
             if self.lm_norm is not None and 0 <= nxt < self.lm_norm.shape[0]:
-                u_new = self.lm_norm[nxt]
+                u_new = self.lm_norm[nxt].to(torch.float32)
                 st["cur_sent_vec_sum"] = u_new if st["cur_sent_vec_sum"] is None else (st["cur_sent_vec_sum"] + u_new)
                 st["cur_sent_vec_cnt"] += 1
                 ef, es = st["ema_fast"], st["ema_slow"]
@@ -1032,6 +1063,11 @@ class GrailSCLogitsProcessor:
             self.vocab_size = self.tbl.vocab_size
         self.prompt_stem_mask = _ensure_counter_size(st, self.prompt_stem_mask, int(n_tok), self.device)
 
+        if self.tbl.has_control_ban:
+            cm = self.tbl.control_mask[:n_tok]
+            zp = torch.where(cm, self._neg_inf, zp)
+            zn = torch.where(cm, self._neg_inf, zn)
+            zpr = torch.where(cm, self._neg_inf, zpr) if z_prior is not None else zp
         if self.prompt_is_latin:
             nl_m = self.tbl.non_latin_mask[:n_tok]
             zp = torch.where(nl_m, zp - 12.0, zp)
@@ -1050,17 +1086,20 @@ class GrailSCLogitsProcessor:
 
         finite_k = torch.isfinite(cand_raw_pos)
         lp_k = cand_raw_pos - torch.logsumexp(cand_raw_pos, dim=-1)
-        p_k = torch.where(finite_k, torch.exp(lp_k), torch.zeros_like(cand_raw_pos))
-        ws_mass = float(torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, torch.zeros_like(p_k))).item())
-        top1_is_ws = bool(self.tbl.ws_mask[cand_ids[0]].item())
+        p_k = torch.where(finite_k, torch.exp(lp_k), self._zero)
+        safe_lp_k = torch.where(finite_k, lp_k, self._zero)
+        H_pos_t = -torch.sum(p_k * safe_lp_k)
+        ws_mass_t = torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, self._zero))
+        top1_ws_t = self.tbl.ws_mask[cand_ids[0]].to(torch.float32)
+        H_pos, ws_mass, top1_ws_f = torch.stack((H_pos_t, ws_mass_t, top1_ws_t)).tolist()
+        top1_is_ws = top1_ws_f > 0.5
 
         if (not top1_is_ws) and ws_mass < 0.20:
             st["sub_clamps"] += 1
-            top_m = torch.max(zp)
+            top_m = cand_raw_pos[0]
             keep = (zp >= (top_m + math.log(0.02))) & (~self.tbl.nl_mask[:n_tok])
-            if not bool(torch.any(keep).item()):
-                keep = zp == top_m
-            out_sub = torch.where(keep, zp / 0.72, torch.tensor(float("-inf"), device=self.device))
+            keep = torch.where(torch.any(keep), keep, zp == top_m)
+            out_sub = torch.where(keep, zp / 0.72, self._neg_inf)
             return out_sub.to(device=z_pos.device, dtype=z_pos.dtype), 0.0
 
         z_mod = zp.clone()
@@ -1135,17 +1174,15 @@ class GrailSCLogitsProcessor:
                 (p0 > 1e-9) & (p1 > 1e-9) & (p0 <= p0_cap) & (~(t0_ex & (p0 > 0.72)))
                 & (r12 >= r12_min) & (r12 <= 0.85) & (m5 >= 0.82)
             )
-            if bool(fire.item()):
-                beta = 0.45 if thermo_gain > 1.1 else 0.55
-                above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
-                hmask6 = (torch.cumsum((~above).to(torch.int32), dim=0) == 0) & torch.isfinite(cand_pos[:6])
-                z6 = cand_pos[:6]
-                neg_inf = torch.tensor(float("-inf"), device=self.device)
-                z_h = torch.where(hmask6, z6, neg_inf)
-                z_hf = torch.where(hmask6, beta * z6, neg_inf)
-                sh = torch.logsumexp(z_h, dim=0) - torch.logsumexp(z_hf, dim=0)
-                z6_new = torch.where(hmask6, beta * z6 + sh, z6)
-                cand_pos = torch.cat([z6_new, cand_pos[6:]], dim=0)
+            beta = 0.45 if thermo_gain > 1.1 else 0.55
+            above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
+            hmask6 = (torch.cumsum((~above).to(torch.int32), dim=0) == 0) & torch.isfinite(cand_pos[:6])
+            z6 = cand_pos[:6]
+            z_h = torch.where(hmask6, z6, self._neg_inf)
+            z_hf = torch.where(hmask6, beta * z6, self._neg_inf)
+            sh = torch.logsumexp(z_h, dim=0) - torch.logsumexp(z_hf, dim=0)
+            z6_new = torch.where(fire & hmask6, beta * z6 + sh, z6)
+            cand_pos = torch.cat([z6_new, cand_pos[6:]], dim=0)
 
         tangent_deltas: list[tuple[torch.Tensor, float, bool]] = []
         jsd_gate = 0.0
@@ -1163,20 +1200,18 @@ class GrailSCLogitsProcessor:
             lp_cand = cand_raw_pos - lse_p
             lpr_cand = (cand_prior - lse_pr) if z_prior is not None else lp_cand
             ln_cand = cand_neg - lse_n
-            p_abs = torch.where(finite_k, torch.exp(lp_cand), torch.zeros_like(lp_cand))
+            p_abs = torch.where(finite_k, torch.exp(lp_cand), self._zero)
             if cfg.probe_temp > 1.0:
-                safe_lp_k = torch.where(finite_k, lp_k, torch.zeros_like(lp_k))
-                H_pos = float(-torch.sum(p_k * safe_lp_k).item())
                 t_pr = cfg.probe_temp if H_pos < 0.95 else 1.0
                 pr_fin = torch.isfinite(lpr_cand)
                 ln_fin = torch.isfinite(ln_cand)
                 pr_s = lpr_cand / t_pr
                 ln_s = ln_cand / t_pr
-                pr_abs = torch.where(pr_fin, torch.exp(pr_s - torch.logsumexp(pr_s, dim=-1)), torch.zeros_like(lpr_cand))
-                q_abs = torch.where(ln_fin, torch.exp(ln_s - torch.logsumexp(ln_s, dim=-1)), torch.zeros_like(ln_cand))
+                pr_abs = torch.where(pr_fin, torch.exp(pr_s - torch.logsumexp(pr_s, dim=-1)), self._zero)
+                q_abs = torch.where(ln_fin, torch.exp(ln_s - torch.logsumexp(ln_s, dim=-1)), self._zero)
             else:
-                pr_abs = torch.where(torch.isfinite(lpr_cand), torch.exp(lpr_cand), torch.zeros_like(lpr_cand)) if z_prior is not None else p_abs
-                q_abs = torch.where(torch.isfinite(ln_cand), torch.exp(ln_cand), torch.zeros_like(ln_cand))
+                pr_abs = torch.where(torch.isfinite(lpr_cand), torch.exp(lpr_cand), self._zero) if z_prior is not None else p_abs
+                q_abs = torch.where(torch.isfinite(ln_cand), torch.exp(ln_cand), self._zero)
             p_n = pr_abs / torch.clamp(torch.sum(pr_abs), min=1e-12)
             q_n = q_abs / torch.clamp(torch.sum(q_abs), min=1e-12)
             m_n = 0.5 * (p_n + q_n)
@@ -1192,7 +1227,7 @@ class GrailSCLogitsProcessor:
                 & torch.isfinite(lpr_cand)
                 & torch.isfinite(ln_cand)
             )
-            safe_llr = torch.where(active, lpr_cand - ln_cand, torch.zeros_like(lpr_cand))
+            safe_llr = torch.where(active, lpr_cand - ln_cand, self._zero)
             d_rlhf = torch.clamp(safe_llr, -cfg.delta_clip, cfg.delta_clip)
             eff_alpha = cfg.alpha * thermo_gain * jsd_gate * phase_mult
             if eff_alpha > 1e-4:
@@ -1202,7 +1237,7 @@ class GrailSCLogitsProcessor:
             if self.lm_norm is not None:
                 valid_emb = cand_ids < self.lm_norm.shape[0]
                 safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
-                cand_emb = self.lm_norm[safe_cids]
+                cand_emb = self.lm_norm[safe_cids].to(torch.float32)
                 for ema_key, lam_base, tau_c, orth_q in (
                     ("ema_fast", cfg.ns_fast_lam, 0.39, False),
                     ("ema_slow", cfg.ns_slow_lam, 0.43, True),
@@ -1249,7 +1284,7 @@ class GrailSCLogitsProcessor:
             u_unit = torch.where(psv_n > 0.05, u_psv / torch.clamp(psv_n, min=1e-8), torch.zeros_like(u_psv))
             valid_emb = cand_ids < self.lm_norm.shape[0]
             safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
-            cos_psv = self.lm_norm[safe_cids] @ u_unit
+            cos_psv = self.lm_norm[safe_cids].to(torch.float32) @ u_unit
             d_vel = -torch.where(
                 ex_cand | (~valid_emb),
                 torch.zeros_like(cos_psv),
@@ -1258,7 +1293,7 @@ class GrailSCLogitsProcessor:
             tangent_deltas.append((d_vel, 0.90, False))
 
         if cfg.anti_nominalization > 0.0 and (not in_quotes):
-            p_cand_nom = torch.where(finite_k, torch.exp(cand_raw_pos - lse_p), torch.zeros_like(cand_raw_pos))
+            p_cand_nom = torch.where(finite_k, torch.exp(cand_raw_pos - lse_p), self._zero)
             nom_hit = (
                 self.tbl.nom_mask[cand_ids]
                 & (p_cand_nom >= (0.0005 * p_cand_nom[0]))
@@ -1282,5 +1317,5 @@ class GrailSCLogitsProcessor:
         z_mod[cand_ids] = cand_vals
         if cfg.tail_floor_nats > 0.0:
             floor_cut = torch.max(cand_vals) - cfg.tail_floor_nats
-            z_mod = torch.where(z_mod >= floor_cut, z_mod, torch.tensor(float("-inf"), device=self.device))
+            z_mod = torch.where(z_mod >= floor_cut, z_mod, self._neg_inf)
         return (z_mod / eff_temp).to(device=z_pos.device, dtype=z_pos.dtype), jsd_gate

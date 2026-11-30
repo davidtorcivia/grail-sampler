@@ -7,17 +7,19 @@ requiring both backends to be installed.
 """
 from __future__ import annotations
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 from .common import (
     DEFAULT_NEG_RLHF_SYSTEM,
     OPENER_CLASSES,
     OPENER_WORD_TO_CLASS,
+    REASONING_CONTROL_TOKENS,
     WEB_ARTIFACT_RE,
     GrailConfig,
     GrailSCConfig,
     antithesis_count,
     auto_document_frame,
+    build_cross_frame_prompts,
     self_echo_score,
     stem_echo_score,
     surprisal_psd_metrics,
@@ -28,6 +30,7 @@ __all__ = [
     "DEFAULT_NEG_RLHF_SYSTEM",
     "OPENER_CLASSES",
     "OPENER_WORD_TO_CLASS",
+    "REASONING_CONTROL_TOKENS",
     "WEB_ARTIFACT_RE",
     "GrailConfig",
     "GrailLogitsProcessor",
@@ -38,6 +41,7 @@ __all__ = [
     "GrailSMCSampler",
     "antithesis_count",
     "auto_document_frame",
+    "build_cross_frame_prompts",
     "dequant_lm_head_norm",
     "make_batched_grail_stepper",
     "make_batched_sc_stepper",
