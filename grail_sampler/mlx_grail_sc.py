@@ -37,6 +37,8 @@ from .common import (
     ANTITHESIS_HEDGE_WORDS,
     ANTITHESIS_RE,
     ANTITHESIS_SEMI_PIVOTS,
+    BYLINE_META_PUNCT,
+    BYLINE_META_WORDS,
     NEGATION_TRIGGERS,
     OPENER_WORD_TO_CLASS,
     REASONING_CONTROL_TOKENS,
@@ -522,6 +524,7 @@ class GrailSCSampler:
         anti_semi = np.zeros(V, dtype=bool)
         anti_comma = np.zeros(V, dtype=bool)
         semi_punct = np.zeros(V, dtype=bool)
+        byline_arr = np.zeros(V, dtype=bool)
         opener_cls = np.zeros(V, dtype=np.int32)
         stem5_id_arr = np.zeros(V, dtype=np.int32)
         piece_by_tid: list[str] = [""] * V
@@ -599,6 +602,8 @@ class GrailSCSampler:
                     anti_comma[tid] = True
             if raw.strip() in (";", "—", "–"):
                 semi_punct[tid] = True
+            if (clean in BYLINE_META_WORDS) or (raw.strip() in BYLINE_META_PUNCT):
+                byline_arr[tid] = True
 
         self.ws_mask = mx.array(ws)
         self.aj_mask = mx.array(aj)
@@ -617,6 +622,7 @@ class GrailSCSampler:
         self.anti_semi_mask = mx.array(anti_semi)
         self.anti_comma_mask = mx.array(anti_comma)
         self.semi_punct_mask = mx.array(semi_punct)
+        self.byline_mask = mx.array(byline_arr)
         self.opener_cls_by_tid = opener_cls
         self.opener_cls_mx = mx.array(opener_cls, dtype=mx.int32)
         self.stem5_id_mx = mx.array(stem5_id_arr, dtype=mx.int32)
@@ -799,8 +805,15 @@ class GrailSCSampler:
         is_subword = (~top1_ws_mx) & (ws_mass_mx < 0.20)
 
         # 1. Branchless Mid-Word Subword Continuation Guard (zero full-vocab allocation!)
+        suppress_eos = cfg.min_tokens_before_eos > 0 and state.get("total_steps", 0) < cfg.min_tokens_before_eos
         keep_k = (cand_raw_pos >= (cand_raw_pos[0] + math.log(0.02))) & (~self.nl_mask[cand_ids])
-        keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(k_cand, dtype=mx.int32) == 0)
+        if suppress_eos:
+            non_eos_k = ~self.eos_mask[cand_ids]
+            keep_k = keep_k & non_eos_k
+            fb_idx = mx.argmax(non_eos_k.astype(mx.int32))
+            keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(k_cand, dtype=mx.int32) == fb_idx)
+        else:
+            keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(k_cand, dtype=mx.int32) == 0)
         cand_sub_vals = mx.where(keep_k, cand_raw_pos / 0.72, -mx.inf)
 
         cand_pos = cand_raw_pos
@@ -858,6 +871,12 @@ class GrailSCSampler:
             elif not stream_flat_sc:
                 eff_temp = max(0.84, eff_temp - 0.04 * cfg.surprisal_wave)
 
+        if cfg.min_tokens_before_eos > 0 and state.get("total_steps", 0) < cfg.min_tokens_before_eos:
+            z_mod = mx.where(self.eos_mask, -mx.inf, z_mod)
+            guards_touched = True
+        if cfg.anti_byline_opener and state.get("total_steps", 0) < 5:
+            z_mod = mx.where(self.byline_mask, z_mod - 5.0, z_mod)
+            guards_touched = True
         if state["sent_tok_pos"] <= 1 and not in_quotes:
             z_mod = mx.where(self.disc_mask, z_mod - 1.9, z_mod)
             guards_touched = True

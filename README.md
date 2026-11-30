@@ -104,40 +104,40 @@ grail-demo \
   --mode cross-frame \
   --compare-minp
 
-# Optional: add --draft-model mlx-community/Qwen3-4B-Instruct-2507-4bit for Sparse Draft-Contrast
+# Fast Sparse Draft-Contrast (42.5 tok/s, 88% of bare min_p):
+# add --draft-model mlx-community/Qwen3-0.6B-4bit --no-fork
 ```
 
-### PyTorch / HuggingFace (Single-Stream `GRAIL`)
+### PyTorch / HuggingFace (Single-Stream `GRAIL` & Batched `B=2` `generate_sc`)
 
 ```python
+import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from grail_sampler import GrailConfig, GrailLogitsProcessor
+from grail_sampler import GrailConfig, GrailLogitsProcessor, GrailSCConfig, build_cross_frame_prompts, generate_sc
 
 tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-4B-Instruct-2507")
-model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-4B-Instruct-2507", device_map="auto")
+dev = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-4B-Instruct-2507", dtype=torch.float16).to(dev)
 
+# 1. Single-stream drop-in LogitsProcessor
 prompt = "Why B-Trees Still Beat LSM-Trees on Read-Heavy Workloads\n\n"
-inputs = tok(prompt, return_tensors="pt").to(model.device)
-
+inputs = tok(prompt, return_tensors="pt").to(dev)
 proc = GrailLogitsProcessor(
     tokenizer=tok,
     lm_head_weight=model.get_output_embeddings().weight,
     prompt_text=prompt,
     cfg=GrailConfig.goldilocks(),
-    proj_dim=128,  # 128-dim FP16 semantic projection (32x smaller, ~3.19 ms/tok on MPS)
+    proj_dim=128,  # 128-dim FP16 semantic projection (~3.19 ms/tok on MPS)
 )
-
 # Pass temperature=1.0, top_p=1.0, top_k=0 so generation_config defaults do not re-clip the tail.
-out = model.generate(
-    **inputs,
-    do_sample=True,
-    temperature=1.0,
-    top_p=1.0,
-    top_k=0,
-    logits_processor=[proc],
-    max_new_tokens=1024,
-)
+out = model.generate(**inputs, do_sample=True, temperature=1.0, top_p=1.0, top_k=0, logits_processor=[proc], max_new_tokens=512)
 print(tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True))
+
+# 2. One-line batched B=2 Cross-Frame GRAIL-SC (CPU, CUDA, or MPS; no accelerate required)
+user_q = "Explain why B-trees still beat LSM-trees on read-heavy workloads."
+_, pos_ids, neg_ids = build_cross_frame_prompts(tok, user_q, neg_style="chat_textbook")
+res = generate_sc(model, tok, pos_ids, neg_ids, prompt_text=user_q, cfg=GrailSCConfig.stock_technical(), max_new_tokens=512)
+print(res["text"])
 ```
 
 ### Cross-Frame `GRAIL-SC` (Apple Silicon MLX)
@@ -180,14 +180,14 @@ print(res["text"])
 | :--- | :--- | :--- |
 | `GrailConfig.goldilocks()` | Default single-stream (technical and literary) | `kl_budget=0.24`, `adaptive_cliff_xtc=True`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28` |
 | `GrailConfig.minimal_goldilocks()` | Base or lightly aligned models | `kl_budget=0.16`, `use_cliff_xtc=False`, `flat_temp_boost=0.26`, `hot_temp_cool=0.12`, `tail_floor_nats=9.5` |
-| `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28` |
-| `GrailSCConfig.stock_technical()` | Dual-stream `GRAIL-SC` and Cross-Frame `GRAIL-SC` | `alpha=0.85`, `jsd_tau=0.05`, `probe_temp=1.25`, `neg_refresh_window=96`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6` |
+| `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `anti_byline_opener=True`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28` |
+| `GrailSCConfig.stock_technical()` | Dual-stream `GRAIL-SC` and Cross-Frame `GRAIL-SC` | `alpha=0.85`, `jsd_tau=0.05`, `probe_temp=1.25`, `neg_refresh_window=96`, `min_tokens_before_eos=80`, `anti_byline_opener=True`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6` |
 
 ### Prompt Hygiene & Known Limits
 
 1. **Skip negative "don't write X" rules:** Telling a model not to use `"is not X; it is Y"` puts that pattern into attention. Dropping that line reduced opening antithesis hits on `Qwen3.6-35B-A3B` from 3 to 0. Describe the desired style positively instead.
 2. **Avoid binary `"X vs. Y"` titles for open exposition:** Adversarial titles push models into repetitive `"not because of X, but because of Y"` pivots.
-3. **Document continuation vs. chat templates:** Strictly chat-turn models (like `Gemma-4-12B-it`) do not handle bare raw-document continuation reliably, even under `min_p`. For those models, stay in chat mode using `build_inturn_contrast_prompts` (`7W–1L` blind A/B vs. `min_p` on `Gemma-4-12B-it`). For base-capable instruct models (like `Qwen3.6`), Cross-Frame `GRAIL-SC` (`build_cross_frame_prompts`) removes chat-mode tail collapse in logit space.
+3. **Document continuation vs. chat templates:** Strictly chat-turn models (`Gemma-4-12B-it`, `Meta-Llama-3.1-8B-Instruct`) perform best inside their native chat turn using `build_inturn_contrast_prompts` (`7W–1L` on `Gemma-4-12B-it`, `8W–4L` on `Llama-3.1-8B-Instruct` vs. `min_p`). For base-capable instruct models (`Qwen3.6`, `Qwen3`), Cross-Frame `GRAIL-SC` (`build_cross_frame_prompts`) and Tiny-Draft Sparse Contrast (`make_draft_sc_stepper`) remove chat-mode tail collapse in logit space at up to `42.5 tok/s`.
 
 ---
 
@@ -217,22 +217,23 @@ Evaluated on stock `Qwen3.6-35B-A3B` across 12 diverse prompts (3 systems engine
 | **`Fast-SC-SMC`** (`B=6 -> B=2` at 100 tok) | **28.9 tok/s** | 29.3% / 5.6% (3/12, **99.6%**) | **44.9% (6/12)** | 64.5% | **21.8%** | **0.177** | 2 | 7.6 / 7.2 / 6.5 | 7W – 5L |
 | **`Cross-Frame GRAIL-SC`** (`B=2`, no fork) | **35.2 tok/s** | **47.0% / 35.6% (6/12, 99.4%)** | 53.9% (4/12) | **59.0%** | 32.7% | 0.197 | **0** | 7.1 / 7.2 / 6.3 | **8W – 3L – 1T** |
 | **`Cross-Frame GRAIL-SC + Fork`** (`B=2 + B=8`) | 29.1 tok/s | 33.0% / 0.2% (4/12, 96.0%) | 61.5% (3/12) | 66.8% | 30.7% | 0.185 | **0** | 8.4 / 8.2 / 7.2 | 8W – 4L |
-| **`Dual-Failure + Surge + Fork`** (`chat_textbook`, `B=2 + B=8`) | **31.0 tok/s** | 35.7% / 2.6% (4/12, **99.9%**) | 42.5% (5/12) | 59.5% | 29.4% | 0.212 | 1 | **8.6 / 8.3 / 8.2** | **9W – 3L** |
+| **`Dual-Failure + Surge + Fork`** (`chat_textbook`, `B=2 + B=8`) | 31.0 tok/s | 35.7% / 2.6% (4/12, **99.9%**) | 42.5% (5/12) | 59.5% | 29.4% | 0.212 | 1 | **8.6 / 8.3 / 8.2** | **9W – 3L** |
 | **`Dual-Failure + S1-Only Fork`** (`s1_tokens=40, max_p_forks=0`) | 28.1 tok/s | 33.1% / 0.3% (4/12, **99.9%**) | **40.0% (6/12)** | 60.7% | **13.8%** | 0.226 | 2 | 8.5 / 8.0 / 7.8 | **9W – 3L** |
-| **`Draft-Contrast`** (Dense `Qwen3.6-35B` vs. `Qwen3-4B`, `n=6`*) | 20.9 tok/s | 47.1% / 42.6% (3/6, **99.9%**) | **11.8% (5/6)** | **43.3%** | **1.7%** | 0.217 | **0** | 7.5 / 7.0 / 7.7 | 4W – 2L |
-| **`Sparse Draft-Contrast`** (Zero-Sync `max_skip_chunk=2`, `n=6`*) | **22.6 tok/s** | **62.5% / 91.1% (4/6, 98.3%)** | 37.8% (4/6) | 45.3% | **2.0%** | **0.199** | **0** | 7.5 / 7.5 / 7.7 | 4W – 2L |
+| **`Tiny-Draft Sparse Contrast`** (`Qwen3.6-35B` vs. `Qwen3-0.6B-4bit`, `n=12`) | **42.5 tok/s** | 45.6% / 33.6% (**6/12**, 99.1%) | 46.2% (4/12) | 59.5% | 33.9% | 0.223 | 2 | 8.1 / 7.2 / 7.1 | 7W – 4L – 1T |
+| **`Sparse Draft-Contrast`** (`Qwen3.6-35B` vs. `Qwen3-4B`, `n=12`) | 23.7 tok/s | 45.7% / **40.6% (6/12**, 98.3%) | 47.3% (**6/12**) | **54.5%** | **20.2%** | **0.193** | **0** | 6.9 / 6.9 / 6.6 | 6W – 5L – 1T |
 
-*\*Draft-Contrast evaluated on a balanced 6-prompt subset (2 technical, 2 science, 1 literary, 1 essay) using `make_draft_sc_stepper` with automatic 99.9% English vocabulary alignment across tokenizers. Zero-sync sparse skipping skips 34.6% of draft forward passes with no extra Metal syncs.*
-
+- **Tiny-Draft Sparse Contrast (`Qwen3.6-35B` vs. `Qwen3-0.6B-4bit`, `42.5 tok/s`, `n=12`)** runs at **88% of bare `min_p` speed** (`+21%` faster than `B=2` self-contrast, `+80%` faster than a 4B drafter) by skipping `35.8%` of draft forward passes with zero extra Metal syncs. Across all 12 prompts, `min_tokens_before_eos=80` + `anti_byline_opener=True` eliminated short/byline stops (`min 97w`, 11/12 at `259–315w`), reaching **`45.6%` `Mesmer-9B` (`6/12 >= 50%`, `99.1%` peak, including `92.0%` on B-trees and `59.7%` on KV quantization)** and **`7W–4L–1T`** blind A/B wins.
 - **Dual-Failure Cross-Frame + Opening Surge + Fork (`31.0 tok/s`)** reaches **`8.6 / 8.3 / 8.2`** blind cross-family ratings (`+1.0` Accuracy and `+2.7` Naturalness over `min_p`), **`9W–3L` blind A/B wins**, and **`99.9%` peak `Mesmer-9B`**. Switching to the S1-only fork (`max_p_forks=0`) cuts `ModernBERT` to **`13.8%`** and `Desklib` to **`40.0%` (`6/12 <= 20%`)**, and on extended multi-section essays holds stem echo flat across halves (`0.171 -> 0.161` vs. `0.313 -> 0.375` drift on `min_p`; `TMR 2.4%`, `ModBERT 1.9%`, Judge `9 / 9 / 8`).
-- **Zero-Sync Sparse Draft-Contrast (`Qwen3.6-35B` vs. `Qwen3-4B-Instruct`, `22.6 tok/s`)** pushes `Mesmer-9B` to **`62.5%` mean / `91.1%` median (`4/6 >= 90%` human)**, sweeps `ModernBERT` (`2.0%` mean across `6/6` prompts) with **`0/6` antithesis**, and beats `min_p` `4W–2L` in blind A/B judging (`+8%` faster than dense draft contrast). Dense Draft-Contrast (`sparse_draft=False`) remains the lowest-`Desklib` option at **`11.8%` (`5/6 <= 20%`)**.
-- **Cross-Family In-Turn Contrast on `Gemma-4-12B-it` (8 Balanced Prompts, Native Chat Turn, Blind `Qwen3.6` Judge):**
 
-| Sampler (`Gemma-4-12B-it`, 8 Prompts) | Speed | Avg Words | Desklib AI% | TMR AI% | ModernBERT AI% | Stem Echo | Judge Acc / Coh / Nat | Blind A/B vs. `min_p` |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `min_p` (`T=0.8, min_p=0.05`, chat) | 44.0 tok/s | 264 | 99.8% | 96.5% | 96.4% | 0.250 | 8.6 / 8.6 / 8.0 | baseline |
-| **`In-Turn GRAIL-SC`** (`B=2`, Surge) | **35.0 tok/s** | 308 | **60.9%** | **49.7%** | 37.1% | **0.144** | 8.8 / 8.2 / **9.0** | **7W – 1L** |
-| **`In-Turn GRAIL-SC + Fork`** (`B=2 + B=8`) | 29.4 tok/s | 308 | 68.1% | 53.8% | **33.7%** | 0.167 | **8.9 / 9.0 / 8.9** | **7W – 1L** |
+- **Cross-Family In-Turn Contrast on `Gemma-4-12B-it` (8 Balanced Prompts, Blind `Qwen3.6` Judge) and `Meta-Llama-3.1-8B-Instruct` (12 Prompts, Blind `Gemma-4` Judge):**
+
+| Model & Sampler (Native Chat Turn) | Speed | Avg Words | Desklib AI% | TMR AI% | ModernBERT AI% | Stem Echo | Antithesis | Judge Acc / Coh / Nat | Blind A/B vs. `min_p` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Gemma-4-12B-it` (`min_p`, `n=8`) | 44.0 tok/s | 264 | 99.8% | 96.5% | 96.4% | 0.250 | 2 | 8.6 / 8.6 / 8.0 | baseline |
+| `Gemma-4-12B-it` (**`In-Turn GRAIL-SC`**, `B=2`) | **35.0 tok/s** | 308 | **60.9%** | **49.7%** | 37.1% | **0.144** | 3 | 8.8 / 8.2 / **9.0** | **7W – 1L** |
+| `Gemma-4-12B-it` (**`In-Turn GRAIL-SC + Fork`**) | 29.4 tok/s | 308 | 68.1% | 53.8% | **33.7%** | 0.167 | 4 | **8.9 / 9.0 / 8.9** | **7W – 1L** |
+| `Llama-3.1-8B-Instruct` (`min_p`, `n=12`) | 78.0 tok/s | 298 | 100.0% | 96.1% | 98.7% | 0.296 | 0 | 9.2 / 9.2 / 7.4 | baseline |
+| `Llama-3.1-8B-Instruct` (**`In-Turn GRAIL-SC`**, `B=2`) | **53.5 tok/s** | 303 | **60.5%** | **57.4%** | **22.5%** | **0.133** | **0** | 7.7 / 6.6 / 6.5 | **8W – 4L** |
 
 ### 2. Throughput & Memory (Apple Silicon MLX & PyTorch MPS)
 

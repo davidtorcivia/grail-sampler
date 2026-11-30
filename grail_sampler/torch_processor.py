@@ -25,6 +25,7 @@ Zero extra model weights (0 MB), zero model hooks, works with any tokenizer and 
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Iterable
 
 import torch
@@ -33,6 +34,8 @@ from .common import (
     ANTITHESIS_COMMA_PIVOTS,
     ANTITHESIS_HEDGE_WORDS,
     ANTITHESIS_SEMI_PIVOTS,
+    BYLINE_META_PUNCT,
+    BYLINE_META_WORDS,
     DEFAULT_NEG_RLHF_SYSTEM,
     DISCOURSE_CLICHE_STARTERS,
     FUNC_WORDS,
@@ -244,6 +247,7 @@ class _VocabTables:
         semi_punct = torch.zeros(vocab_size, dtype=torch.bool)
         eos_mask = torch.zeros(vocab_size, dtype=torch.bool)
         control_mask = torch.zeros(vocab_size, dtype=torch.bool)
+        byline_mask = torch.zeros(vocab_size, dtype=torch.bool)
         stem5_id = torch.zeros(vocab_size, dtype=torch.long)
         opener_cls = torch.zeros(vocab_size, dtype=torch.long)
 
@@ -322,6 +326,8 @@ class _VocabTables:
                     anti_comma[tid] = True
             if raw.strip() in (";", "—", "–"):
                 semi_punct[tid] = True
+            if (clean in BYLINE_META_WORDS) or (raw.strip() in BYLINE_META_PUNCT):
+                byline_mask[tid] = True
 
         eos_set = eos_ids or set()
         for eid in eos_set:
@@ -350,6 +356,7 @@ class _VocabTables:
         self.semi_punct_mask = semi_punct.to(device)
         self.eos_mask = eos_mask.to(device)
         self.control_mask = control_mask.to(device)
+        self.byline_mask = byline_mask.to(device)
         self.has_control_ban = bool(torch.any(control_mask).item())
         self.stem5_id = stem5_id.to(device)
         self.opener_cls = opener_cls.to(device)
@@ -372,6 +379,7 @@ class _VocabTables:
             "ws_mask", "aj_mask", "ex_mask", "disc_mask", "send_mask", "cext_mask",
             "emdash_mask", "colon_semi_mask", "lead_sp_mask", "nl_mask", "non_latin_mask", "nom_mask",
             "anti_hedge_mask", "anti_semi_mask", "anti_comma_mask", "semi_punct_mask", "eos_mask", "control_mask",
+            "byline_mask",
         ):
             setattr(self, attr, torch.cat([getattr(self, attr), pad], dim=0))
         pad_i = torch.zeros(pad_len, dtype=torch.long, device=dev)
@@ -626,6 +634,7 @@ class GrailLogitsProcessor:
             "prev_sent_vec": None,
             "last_two_ids": (),
             "sub_clamps": 0,
+            "total_steps": 0,
             "neg_sent_age": -1,
             "prev_was_neg": False,
             "just_semi_pivot": False,
@@ -639,6 +648,7 @@ class GrailLogitsProcessor:
             if 0 <= nxt < z_prev.numel():
                 surp = float((lse_prev - z_prev[nxt]).item())
         st = self.state
+        st["total_steps"] = st.get("total_steps", 0) + 1
         piece = self.tbl.piece_by_tid[nxt] if 0 <= nxt < len(self.tbl.piece_by_tid) else self.tok.decode([nxt])
         st["surp_win"].append(surp)
         if len(st["surp_win"]) > 64:
@@ -725,6 +735,8 @@ class GrailLogitsProcessor:
 
         # Single fused static bias pass (replaces z.clone() + control_mask + non_latin_mask passes)
         z_mod = z + self._static_bias[: z.numel()]
+        if cfg.min_tokens_before_eos > 0 and st.get("total_steps", 0) < cfg.min_tokens_before_eos:
+            z_mod = torch.where(self.tbl.eos_mask[: z.numel()], self._neg_inf, z_mod)
         if self.copy_trigrams and len(st["last_two_ids"]) == 2:
             banned_next = self.copy_trigrams.get(st["last_two_ids"])
             if banned_next:
@@ -747,6 +759,8 @@ class GrailLogitsProcessor:
             return out_sub.to(device=scores_1d.device, dtype=scores_1d.dtype)
 
         # Top-K-First Dynamic Masking: apply all dynamic penalties on the tiny [96] candidate slice (O(k) vs 8x O(V)!)
+        if cfg.anti_byline_opener and st.get("total_steps", 0) < 5:
+            cand_vals = torch.where(self.tbl.byline_mask[cand_ids], cand_vals - 5.0, cand_vals)
         if (not cfg.allow_poetry) and (
             st["prev_ends_hyphen"] or (cfg.min_para_words > 0 and 0 < st["cur_para_words"] < cfg.min_para_words)
         ):
@@ -947,6 +961,7 @@ class GrailLogitsProcessor:
         self._prompt_len = None
         self._last_base_lp = None
         st = self.state
+        st["total_steps"] = 0
         st["prev_ends_alpha"] = False
         st["prev_ends_hyphen"] = False
         st["prev_alpha_hyphen"] = False
@@ -1296,6 +1311,9 @@ class GrailSCLogitsProcessor:
         lse_n = torch.logsumexp(zn, dim=-1)
         lse_pr = torch.logsumexp(zpr, dim=-1) if z_prior is not None else lse_p
 
+        if cfg.min_tokens_before_eos > 0 and st.get("total_steps", 0) < cfg.min_tokens_before_eos:
+            zp = torch.where(self.tbl.eos_mask[:n_tok], self._neg_inf, zp)
+
         k = min(96, int(n_tok))
         cand_raw_pos, cand_ids, finite_k, p_k, stats_4 = self._prestep_fn(zp, self.tbl.ws_mask, k)
         # Cache pre-mutation cand_raw_pos alongside zp so in-place scatter into z_mod never corrupts ingest() surprisal
@@ -1316,6 +1334,8 @@ class GrailSCLogitsProcessor:
         # Top-K-First Dynamic Masking for GRAIL-SC (O(k) on [96] instead of 8x O(V) full-vocab sweeps!)
         z_mod = zp
         cand_pos = cand_raw_pos
+        if cfg.anti_byline_opener and st.get("total_steps", 0) < 5:
+            cand_pos = torch.where(self.tbl.byline_mask[cand_ids], cand_pos - 5.0, cand_pos)
         if (not cfg.allow_poetry) and (
             st["prev_ends_hyphen"]
             or (0 < st["cur_sent_words"] < 6 and not st["just_ended_sent"])
@@ -1532,3 +1552,144 @@ class GrailSCLogitsProcessor:
         cand_vals = riemann_compose_torch(cand_pos, tangent_deltas, kl_budget=cfg.kl_budget) if tangent_deltas else cand_pos
         out_f = self._finalize_fn(z_mod, cand_ids, cand_vals, cfg.tail_floor_nats, eff_temp, self._neg_inf)
         return out_f.to(device=z_pos.device, dtype=z_pos.dtype), jsd_gate
+
+
+def generate_sc(
+    model: Any,
+    tokenizer: Any,
+    pos_ids: list[int],
+    neg_ids: list[int],
+    prompt_text: str,
+    cfg: GrailSCConfig | None = None,
+    max_new_tokens: int = 380,
+    proj_dim: int = 128,
+    seed: int | None = None,
+    eos_ids: Iterable[int] | None = None,
+    anchor_copy_text: str = "",
+) -> dict[str, Any]:
+    """One-line batched B=2 dual-stream GRAIL-SC generator for any PyTorch / HuggingFace CausalLM.
+
+    Runs `(pos_ids, neg_ids)` in a single batched `B=2` forward pass using left-padded
+    `attention_mask` + `past_key_values` (works on CPU, CUDA, and Apple MPS across Llama,
+    Qwen, Gemma, Mistral, SmolLM, DeepSeek, and GPT-2).
+    """
+    import inspect
+
+    cfg = cfg or GrailSCConfig.stock_technical()
+    device = getattr(model, "device", None)
+    if device is None:
+        try:
+            device = next(model.parameters()).device
+        except StopIteration:
+            device = torch.device("cpu")
+    device = torch.device(device)
+
+    stop_ids = _resolve_eos_ids(tokenizer, eos_ids)
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    vocab = tokenizer.get_vocab() if hasattr(tokenizer, "get_vocab") else {}
+    for s_tok in ("<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<turn|>", "<|eot_id|>"):
+        tid = vocab.get(s_tok) if vocab else (
+            tokenizer.convert_tokens_to_ids(s_tok) if hasattr(tokenizer, "convert_tokens_to_ids") else None
+        )
+        if isinstance(tid, int) and tid >= 0 and tid != unk_id:
+            stop_ids.add(tid)
+
+    out_emb = model.get_output_embeddings()
+    lm_weight = out_emb.weight if out_emb is not None else None
+    sc = GrailSCLogitsProcessor(
+        tokenizer=tokenizer,
+        lm_head_weight=lm_weight,
+        prompt_text=prompt_text,
+        cfg=cfg,
+        eos_ids=stop_ids,
+        anchor_copy_text=anchor_copy_text,
+        device=device,
+        proj_dim=proj_dim,
+    )
+
+    rng = torch.Generator(device="cpu")
+    if seed is not None:
+        rng.manual_seed(int(seed))
+    else:
+        rng.seed()
+
+    pad_id = getattr(tokenizer, "pad_token_id", None)
+    if not isinstance(pad_id, int) or pad_id < 0:
+        eos_fallback = getattr(tokenizer, "eos_token_id", None)
+        if isinstance(eos_fallback, (list, tuple)) and eos_fallback:
+            eos_fallback = eos_fallback[0]
+        pad_id = int(eos_fallback) if isinstance(eos_fallback, int) and eos_fallback >= 0 else 0
+
+    lp, ln = len(pos_ids), len(neg_ids)
+    l_max = max(lp, ln)
+    p_pad = [pad_id] * (l_max - lp) + list(pos_ids)
+    n_pad = [pad_id] * (l_max - ln) + list(neg_ids)
+    m_pos = [0] * (l_max - lp) + [1] * lp
+    m_neg = [0] * (l_max - ln) + [1] * ln
+
+    batch_ids = torch.tensor([p_pad, n_pad], dtype=torch.long, device=device)
+    attn_mask = torch.tensor([m_pos, m_neg], dtype=torch.long, device=device)
+    ones_2x1 = torch.ones((2, 1), dtype=torch.long, device=device)
+
+    fwd_params = inspect.signature(model.forward).parameters
+    accepts_pos_ids = "position_ids" in fwd_params
+
+    out_ids: list[int] = []
+    surprisals: list[float] = []
+    t0 = time.perf_counter()
+
+    with torch.inference_mode():
+        prefill_kw: dict[str, Any] = {
+            "input_ids": batch_ids,
+            "attention_mask": attn_mask,
+            "use_cache": True,
+        }
+        if accepts_pos_ids:
+            prefill_kw["position_ids"] = (attn_mask.cumsum(dim=-1) - 1).clamp(min=0)
+        res = model(**prefill_kw)
+        past = res.past_key_values
+        zp = res.logits[0, -1]
+        zn = res.logits[1, -1]
+
+        for _ in range(int(max_new_tokens)):
+            z_out, _ = sc.step_logits(zp, zn)
+            probs = torch.softmax(z_out.to(torch.float32), dim=-1)
+            nxt = int(torch.multinomial(probs.cpu(), num_samples=1, generator=rng).item())
+            if nxt in stop_ids and len(out_ids) >= cfg.min_tokens_before_eos:
+                break
+            sc.ingest(nxt)
+            out_ids.append(nxt)
+            if sc.state["surp_win"]:
+                surprisals.append(float(sc.state["surp_win"][-1]))
+
+            step_ids = torch.tensor([[nxt], [nxt]], dtype=torch.long, device=device)
+            attn_mask = torch.cat([attn_mask, ones_2x1], dim=1)
+            step_kw: dict[str, Any] = {
+                "input_ids": step_ids,
+                "attention_mask": attn_mask,
+                "past_key_values": past,
+                "use_cache": True,
+            }
+            if accepts_pos_ids:
+                step_kw["position_ids"] = attn_mask.sum(dim=-1, keepdim=True) - 1
+            res = model(**step_kw)
+            past = res.past_key_values
+            zp = res.logits[0, -1]
+            zn = res.logits[1, -1]
+
+    dt = time.perf_counter() - t0
+    try:
+        txt = tokenizer.decode(out_ids, skip_special_tokens=True).strip()
+    except TypeError:
+        txt = tokenizer.decode(out_ids).strip()
+    rare5 = (100.0 * sum(1 for s in surprisals if s > 5.0) / len(surprisals)) if surprisals else 0.0
+    return {
+        "text": txt,
+        "token_ids": out_ids,
+        "words": len(txt.split()),
+        "tok_s": round(len(out_ids) / max(dt, 1e-6), 1),
+        "rare5_pct": round(rare5, 1),
+        "echo": self_echo_score(txt),
+        "stem_echo": stem_echo_score(txt),
+        "sub_clamps": sc.state["sub_clamps"],
+    }

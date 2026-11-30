@@ -793,6 +793,100 @@ def test_v012_reset_turn_verify_draft_batch_jinja_fallback_and_cli() -> None:
     assert args.model == "Qwen3.6-35B" and args.draft_model == "Qwen3-4B" and args.compare_minp is True
 
 
+def test_v013_eos_guard_byline_guard_and_generate_sc() -> None:
+    from types import SimpleNamespace
+    from grail_sampler import generate_sc
+
+    class _BylineTok(_DummyTokenizer):
+        def __init__(self):
+            super().__init__()
+            self._vocab[" By"] = 34
+            self._vocab["|"] = 35
+            self._vocab[" Posted"] = 36
+            self._inv[34] = " By"
+            self._inv[35] = "|"
+            self._inv[36] = " Posted"
+
+    tok = _BylineTok()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+
+    # 1. min_tokens_before_eos masks EOS until threshold is reached; anti_byline_opener suppresses By/Posted/| on steps 0..2
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False,
+            min_tokens_before_eos=3, anti_byline_opener=True,
+        ),
+    )
+    z = torch.full((V,), -4.0)
+    z[0] = 6.0   # <eos>
+    z[15] = 3.0  # " apple"
+    z[34] = 3.0  # " By"
+    z[35] = 3.0  # "|"
+    z[36] = 3.0  # " Posted"
+    out0 = proc._transform_1d(z)
+    assert torch.isneginf(out0[0])
+    assert float(out0[34].item()) < float(out0[15].item()) - 3.5
+    assert float(out0[35].item()) < float(out0[15].item()) - 3.5
+    assert float(out0[36].item()) < float(out0[15].item()) - 3.5
+
+    # After 5 steps, EOS is finite again and byline penalty is OFF
+    proc.state["total_steps"] = 5
+    out5 = proc._transform_1d(z)
+    assert torch.isfinite(out5[0])
+    assert abs(float(out5[34].item()) - float(out5[15].item())) < 1e-3
+
+    # Same on GrailSCLogitsProcessor
+    sc = GrailSCLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailSCConfig(min_tokens_before_eos=2, anti_byline_opener=True),
+    )
+    out_sc0, _ = sc.step_logits(z, z.clone())
+    assert torch.isneginf(out_sc0[0])
+    assert float(out_sc0[36].item()) < float(out_sc0[15].item()) - 3.5
+    sc.state["total_steps"] = 2
+    out_sc2, _ = sc.step_logits(z, z.clone())
+    assert torch.isfinite(out_sc2[0])
+
+    # 2. generate_sc() batched B=2 PyTorch helper with mismatched prompt lengths (len=2 vs len=5)
+    class _MockCausalLM(torch.nn.Module):
+        def __init__(self, vocab_size: int):
+            super().__init__()
+            self.emb = torch.nn.Embedding(vocab_size, 16)
+            self.calls: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
+
+        def get_output_embeddings(self):
+            return self.emb
+
+        def forward(self, input_ids, attention_mask=None, position_ids=None, past_key_values=None, use_cache=True):
+            self.calls.append((tuple(input_ids.shape), tuple(attention_mask.shape)))
+            B, T = input_ids.shape
+            logits = torch.full((B, T, V), -6.0)
+            logits[0, -1, 15] = 4.0   # pos favors " apple"
+            logits[0, -1, 16] = 2.0
+            logits[1, -1, 16] = 4.0   # neg favors " orchard"
+            logits[1, -1, 15] = 0.0
+            new_past = (past_key_values or 0) + T
+            return SimpleNamespace(logits=logits, past_key_values=new_past)
+
+    mock_m = _MockCausalLM(V)
+    res = generate_sc(
+        mock_m, tok,
+        pos_ids=[1, 15],
+        neg_ids=[1, 2, 3, 4, 16],
+        prompt_text="apple orchard",
+        cfg=GrailSCConfig(min_tokens_before_eos=4, anti_byline_opener=True),
+        max_new_tokens=6,
+        proj_dim=16,
+        seed=42,
+    )
+    assert len(res["token_ids"]) == 6
+    assert mock_m.calls[0] == ((2, 5), (2, 5))   # left-padded prefill to max(2, 5) = 5
+    assert mock_m.calls[1] == ((2, 1), (2, 6))   # batched B=2 decode step with attn_mask len 6
+    assert "stem_echo" in res and "rare5_pct" in res and res["tok_s"] > 0
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -841,6 +935,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_v012_reset_turn_verify_draft_batch_jinja_fallback_and_cli(self) -> None:
         test_v012_reset_turn_verify_draft_batch_jinja_fallback_and_cli()
+
+    def test_v013_eos_guard_byline_guard_and_generate_sc(self) -> None:
+        test_v013_eos_guard_byline_guard_and_generate_sc()
 
 
 if __name__ == "__main__":

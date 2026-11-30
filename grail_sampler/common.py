@@ -188,6 +188,16 @@ PROMPT_META_WORDS = frozenset({
     "informed", "analytical", "bullet", "lists", "markdown", "headings", "short", "article",
 })
 
+# Opening web/blog byline & metadata tokens suppressed on steps 0..4 when anti_byline_opener=True
+BYLINE_META_WORDS = frozenset({
+    "by", "posted", "published", "updated", "originally", "author", "date",
+    "filed", "tags", "category", "categories", "share", "tweet", "comments",
+    "subscribe", "newsletter", "permalink", "bookmark", "archive", "copyright",
+    "abstract", "keywords", "introduction", "table", "contents",
+    "answers", "answer", "replies", "reply", "views", "votes", "print", "email",
+})
+BYLINE_META_PUNCT = frozenset({"|", "##", "###", "####", "---", "===", "***"})
+
 DEFAULT_NEG_RLHF_SYSTEM = (
     "You are a helpful, polished, formal AI assistant. Write a comprehensive, well-structured, "
     "balanced, accessible textbook overview with clear topic sentences, smooth academic transitions, "
@@ -436,6 +446,8 @@ class GrailConfig:
     emdash_cooldown_steps: int = 60
     colon_semi_cooldown_steps: int = 0  # Cooldown damping excessive ':' / ';' (2.3x higher in AI losses)
     min_para_words: int = 0
+    min_tokens_before_eos: int = 0      # Suppress EOS while total_steps < min_tokens_before_eos (prevents 19-68w early stops)
+    anti_byline_opener: bool = False    # Suppress web/blog byline metadata tokens ('By', 'Posted', '|', '##') on steps 0..4
     allow_poetry: bool = False
     seed: int = 42
     # MLX Basin-Fork lookahead settings (ignored by single-step HuggingFace LogitsProcessor)
@@ -502,6 +514,7 @@ class GrailConfig:
             tail_floor_nats=9.5,
             colon_semi_cooldown_steps=28,
             min_para_words=40,
+            anti_byline_opener=True,
             max_fork_surp=3.10,
         )
 
@@ -531,6 +544,8 @@ class GrailSCConfig:
     opening_alpha_boost: float = 0.0    # Extra contrastive alpha over the opening sentence (decays linearly to 0 over opening_alpha_steps)
     opening_alpha_steps: int = 28       # Token window over which opening_alpha_boost linearly decays back to base alpha
     min_para_words: int = 35
+    min_tokens_before_eos: int = 0      # Suppress EOS while total_steps < min_tokens_before_eos
+    anti_byline_opener: bool = False    # Suppress web/blog byline metadata tokens on steps 0..4
     ns_fast_lam: float = 0.90
     ns_slow_lam: float = 0.80
     local_freq_lam: float = 0.35
@@ -567,6 +582,8 @@ class GrailSCConfig:
             neg_refresh_window=96,
             colon_semi_cooldown_steps=28,
             min_para_words=40,
+            min_tokens_before_eos=80,
+            anti_byline_opener=True,
             max_fork_surp=3.15,
             s1_branches=4,
             s1_tokens=40,

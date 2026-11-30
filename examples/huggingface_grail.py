@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""HuggingFace Transformers integration for single-stream GRAIL and dual-stream GRAIL-SC.
+"""HuggingFace Transformers integration for single-stream GRAIL and batched B=2 GRAIL-SC.
 
 Requirements:
-    pip install -e ".[torch]" transformers accelerate
+    pip install -e ".[torch]" transformers
 
 Examples:
     python examples/huggingface_grail.py --model Qwen/Qwen3-4B-Instruct-2507 --mode grail
@@ -15,21 +15,31 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from grail_sampler import (
-    DEFAULT_NEG_RLHF_SYSTEM,
     GrailConfig,
     GrailLogitsProcessor,
     GrailSCConfig,
-    GrailSCLogitsProcessor,
     auto_document_frame,
+    build_cross_frame_prompts,
+    generate_sc,
 )
+
+
+def _load_model(model_id: str):
+    tok = AutoTokenizer.from_pretrained(model_id)
+    dev = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    dtype = torch.bfloat16 if dev == "cuda" else (torch.float16 if dev == "mps" else torch.float32)
+    try:
+        model = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype).to(dev)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype).to(dev)
+    model.eval()
+    return model, tok
 
 
 def run_grail(model_id: str, prompt: str, max_new_tokens: int = 512) -> str:
     """Single-stream GRAIL via standard `model.generate(..., logits_processor=[proc])`."""
-    tok = AutoTokenizer.from_pretrained(model_id)
-    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype="auto", device_map="auto")
+    model, tok = _load_model(model_id)
 
-    # Role-free document header bypasses chat-role support collapse (Law 5).
     doc_prompt = auto_document_frame(prompt, style="notes")
     inputs = tok(doc_prompt, return_tensors="pt").to(model.device)
 
@@ -58,55 +68,19 @@ def run_grail(model_id: str, prompt: str, max_new_tokens: int = 512) -> str:
 
 
 def run_grail_sc(model_id: str, prompt: str, max_new_tokens: int = 512) -> str:
-    """Dual-stream self-contrastive GRAIL-SC (0 MB extra weights, synchronized KV caches)."""
-    tok = AutoTokenizer.from_pretrained(model_id)
-    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype="auto", device_map="auto")
-
-    pos_text = auto_document_frame(prompt, style="notes")
-    neg_text = tok.apply_chat_template(
-        [
-            {"role": "system", "content": DEFAULT_NEG_RLHF_SYSTEM},
-            {"role": "user", "content": prompt},
-        ],
-        tokenize=False,
-        add_generation_prompt=True,
-    )
-
-    pos_ids = tok(pos_text, return_tensors="pt").input_ids.to(model.device)
-    neg_ids = tok(neg_text, return_tensors="pt").input_ids.to(model.device)
-
-    lm_head = model.get_output_embeddings()
-    sc = GrailSCLogitsProcessor(
-        tokenizer=tok,
-        lm_head_weight=lm_head.weight if lm_head is not None else None,
+    """Batched B=2 Cross-Frame GRAIL-SC via `generate_sc()` (CPU, CUDA, and Apple MPS)."""
+    model, tok = _load_model(model_id)
+    _, pos_ids, neg_ids = build_cross_frame_prompts(tok, prompt, neg_style="chat_textbook")
+    res = generate_sc(
+        model,
+        tok,
+        pos_ids,
+        neg_ids,
         prompt_text=prompt,
         cfg=GrailSCConfig.stock_technical(),
+        max_new_tokens=max_new_tokens,
     )
-
-    eos_ids = {tok.eos_token_id} if isinstance(tok.eos_token_id, int) else set(tok.eos_token_id or [])
-    generated: list[int] = []
-
-    with torch.inference_mode():
-        out_p = model(input_ids=pos_ids, use_cache=True)
-        out_n = model(input_ids=neg_ids, use_cache=True)
-        kv_p, kv_n = out_p.past_key_values, out_n.past_key_values
-        z_p, z_n = out_p.logits[0, -1], out_n.logits[0, -1]
-
-        for _ in range(max_new_tokens):
-            z_out, _jsd_gate = sc.step_logits(z_p, z_n)
-            nxt = int(torch.distributions.Categorical(logits=z_out).sample().item())
-            if nxt in eos_ids:
-                break
-            generated.append(nxt)
-            sc.ingest(nxt)
-
-            step_tok = torch.tensor([[nxt]], device=model.device, dtype=torch.long)
-            out_p = model(input_ids=step_tok, past_key_values=kv_p, use_cache=True)
-            out_n = model(input_ids=step_tok, past_key_values=kv_n, use_cache=True)
-            kv_p, kv_n = out_p.past_key_values, out_n.past_key_values
-            z_p, z_n = out_p.logits[0, -1], out_n.logits[0, -1]
-
-    return tok.decode(generated, skip_special_tokens=True)
+    return res["text"]
 
 
 def main() -> None:

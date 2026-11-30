@@ -30,6 +30,8 @@ from .common import (
     ANTITHESIS_HEDGE_WORDS,
     ANTITHESIS_RE,
     ANTITHESIS_SEMI_PIVOTS,
+    BYLINE_META_PUNCT,
+    BYLINE_META_WORDS,
     NEGATION_TRIGGERS,
     OPENER_WORD_TO_CLASS,
     REASONING_CONTROL_TOKENS,
@@ -350,6 +352,7 @@ class GrailSampler:
         anti_semi = np.zeros(V, dtype=bool)
         anti_comma = np.zeros(V, dtype=bool)
         semi_punct = np.zeros(V, dtype=bool)
+        byline_arr = np.zeros(V, dtype=bool)
         opener_cls = np.zeros(V, dtype=np.int32)
         stem5_id_arr = np.zeros(V, dtype=np.int32)
         piece_by_tid: list[str] = [""] * V
@@ -427,6 +430,8 @@ class GrailSampler:
                     anti_comma[tid] = True
             if raw.strip() in (";", "—", "–"):
                 semi_punct[tid] = True
+            if (clean in BYLINE_META_WORDS) or (raw.strip() in BYLINE_META_PUNCT):
+                byline_arr[tid] = True
 
         self.ws_mask = mx.array(ws)
         self.aj_mask = mx.array(aj)
@@ -445,6 +450,12 @@ class GrailSampler:
         self.anti_semi_mask = mx.array(anti_semi)
         self.anti_comma_mask = mx.array(anti_comma)
         self.semi_punct_mask = mx.array(semi_punct)
+        self.byline_mask = mx.array(byline_arr)
+        eos_arr = np.zeros(V, dtype=bool)
+        for eid in self.eos_ids:
+            if 0 <= eid < V:
+                eos_arr[eid] = True
+        self.eos_mask = mx.array(eos_arr)
         self.opener_cls_by_tid = opener_cls
         self.opener_cls_mx = mx.array(opener_cls, dtype=mx.int32)
         self.stem5_id_mx = mx.array(stem5_id_arr, dtype=mx.int32)
@@ -544,6 +555,7 @@ class GrailSampler:
             "prev_sent_vec": None,
             "last_two_ids": (),
             "sub_clamps": 0,
+            "total_steps": 0,
             "neg_sent_age": -1,
             "prev_was_neg": False,
             "just_semi_pivot": False,
@@ -576,6 +588,7 @@ class GrailSampler:
             "prev_sent_vec": st["prev_sent_vec"],
             "last_two_ids": st["last_two_ids"],
             "sub_clamps": st["sub_clamps"],
+            "total_steps": st.get("total_steps", 0),
             "neg_sent_age": -1,
             "prev_was_neg": False,
             "just_semi_pivot": False,
@@ -605,9 +618,16 @@ class GrailSampler:
         is_subword = (~top1_ws_mx) & (ws_mass_mx < 0.20) if cfg.use_subword_split else mx.array(False)
 
         # 1. Branchless Mid-Word Subword-Continuation Clamp (zero full-vocab allocation!)
+        suppress_eos = cfg.min_tokens_before_eos > 0 and state.get("total_steps", 0) < cfg.min_tokens_before_eos
         if cfg.use_subword_split:
             keep_k = (cand_vals >= (cand_vals[0] + math.log(cfg.subword_min_p))) & (~self.nl_mask[cand_ids])
-            keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(k_cand, dtype=mx.int32) == 0)
+            if suppress_eos:
+                non_eos_k = ~self.eos_mask[cand_ids]
+                keep_k = keep_k & non_eos_k
+                fb_idx = mx.argmax(non_eos_k.astype(mx.int32))
+                keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(k_cand, dtype=mx.int32) == fb_idx)
+            else:
+                keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(k_cand, dtype=mx.int32) == 0)
             cand_sub_vals = mx.where(keep_k, cand_vals / cfg.subword_temp, -mx.inf)
         else:
             cand_sub_vals = cand_vals
@@ -674,6 +694,12 @@ class GrailSampler:
         in_quotes = state["in_quotes"]
 
         # 4b. Sentence-Start Discourse-Cliché Firewall + Stateful Anti-Antithesis Pivot Guard
+        if cfg.min_tokens_before_eos > 0 and state.get("total_steps", 0) < cfg.min_tokens_before_eos:
+            z_mod = mx.where(self.eos_mask, -mx.inf, z_mod)
+            guards_touched = True
+        if cfg.anti_byline_opener and state.get("total_steps", 0) < 5:
+            z_mod = mx.where(self.byline_mask, z_mod - 5.0, z_mod)
+            guards_touched = True
         if state["sent_tok_pos"] <= 1 and not in_quotes:
             z_mod = mx.where(self.disc_mask, z_mod - 1.9, z_mod)
             guards_touched = True
@@ -947,6 +973,7 @@ class GrailSampler:
     def reset_turn_state(self, state: dict[str, Any]) -> None:
         """Reset per-turn sentence/quote/antithesis state while preserving cross-turn anti-echo memory."""
         state["prev_ends_alpha"] = False
+        state["total_steps"] = 0
         state["prev_ends_hyphen"] = False
         state["prev_alpha_hyphen"] = False
         state["in_quotes"] = False
@@ -1061,6 +1088,7 @@ class GrailSampler:
         return accepted, bonus, len(accepted)
 
     def _update_state(self, state: dict[str, Any], nxt: int, surp: float, colon_semi_cd: int = 0) -> str:
+        state["total_steps"] = state.get("total_steps", 0) + 1
         piece = self.piece_by_tid[nxt] if 0 <= nxt < self.vocab_size else self.tok.decode([nxt])
         state["surp_win"].append(surp)
         if len(state["surp_win"]) > 64:

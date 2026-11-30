@@ -30,10 +30,17 @@ def _run_mlx(args: argparse.Namespace) -> None:
     print(f"Loading MLX model: {args.model} ...", flush=True)
     model, tok = mlx_load(args.model)
     lm = model.language_model if hasattr(model, "language_model") else model
-    eos_ids = {int(tok.eos_token_id)} if getattr(tok, "eos_token_id", None) is not None else set()
-    for s_tok in ("<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<eos>", "<turn|>", "<|turn>"):
-        tid = tok.convert_tokens_to_ids(s_tok)
-        if isinstance(tid, int) and tid >= 0:
+    eos_ids: set[int] = set()
+    raw_eos = getattr(tok, "eos_token_id", None)
+    if isinstance(raw_eos, int) and raw_eos >= 0:
+        eos_ids.add(raw_eos)
+    elif isinstance(raw_eos, (list, tuple, set)):
+        eos_ids.update(int(x) for x in raw_eos if isinstance(x, int) and x >= 0)
+    unk_id = getattr(tok, "unk_token_id", None)
+    vocab = tok.get_vocab() if hasattr(tok, "get_vocab") else {}
+    for s_tok in ("<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<eos>", "<turn|>", "<|turn>", "<|eot_id|>"):
+        tid = vocab.get(s_tok) if vocab else tok.convert_tokens_to_ids(s_tok)
+        if isinstance(tid, int) and tid >= 0 and tid != unk_id:
             eos_ids.add(tid)
 
     emb = lm.lm_head if getattr(lm, "lm_head", None) is not None else lm.model.embed_tokens
@@ -124,25 +131,70 @@ def _run_torch(args: argparse.Namespace) -> None:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from . import GrailConfig, GrailLogitsProcessor, antithesis_count, stem_echo_score
+    from . import (
+        GrailConfig,
+        GrailLogitsProcessor,
+        GrailSCConfig,
+        antithesis_count,
+        build_cross_frame_prompts,
+        build_inturn_contrast_prompts,
+        generate_sc,
+        stem_echo_score,
+    )
 
     print(f"Loading HuggingFace model: {args.model} ...", flush=True)
     tok = AutoTokenizer.from_pretrained(args.model)
-    model = AutoModelForCausalLM.from_pretrained(args.model, device_map="auto")
+    dev = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    dtype = torch.bfloat16 if dev == "cuda" else (torch.float16 if dev == "mps" else torch.float32)
+    try:
+        model = AutoModelForCausalLM.from_pretrained(args.model, dtype=dtype).to(dev)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=dtype).to(dev)
+    model.eval()
     title = args.title or args.prompt.strip().split("\n")[0][:72]
-    prompt_str = f"{title}\n\n"
-    inputs = tok(prompt_str, return_tensors="pt").to(model.device)
+
+    if args.mode == "cross-frame":
+        _, pos_ids, neg_ids = build_cross_frame_prompts(
+            tok, args.prompt, title_hint=title, neg_style="chat_textbook"
+        )
+    elif args.mode == "in-turn":
+        pos_ids, neg_ids = build_inturn_contrast_prompts(tok, args.prompt, title_hint=title)
+    else:
+        pos_ids = list(tok.encode(f"{title}\n\n", add_special_tokens=False))
+        bos_id = getattr(tok, "bos_token_id", None)
+        if isinstance(bos_id, int) and bos_id >= 0 and (not pos_ids or pos_ids[0] != bos_id):
+            pos_ids = [bos_id] + pos_ids
+        neg_ids = []
 
     if args.compare_minp:
+        in_ids = torch.tensor([pos_ids], dtype=torch.long, device=model.device)
         torch.manual_seed(args.seed)
         t0 = time.perf_counter()
-        out_b = model.generate(**inputs, do_sample=True, temperature=0.8, top_p=0.95, max_new_tokens=args.max_tokens)
+        out_b = model.generate(
+            input_ids=in_ids, do_sample=True, temperature=0.8, top_p=0.95, max_new_tokens=args.max_tokens
+        )
         dt = time.perf_counter() - t0
-        n_b = out_b.shape[1] - inputs["input_ids"].shape[1]
-        base_txt = tok.decode(out_b[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+        n_b = out_b.shape[1] - in_ids.shape[1]
+        base_txt = tok.decode(out_b[0][in_ids.shape[1]:], skip_special_tokens=True).strip()
         print(f"\n=== BASELINE ({n_b/max(dt,1e-6):.1f} tok/s | {len(base_txt.split())}w | stem_echo={stem_echo_score(base_txt):.3f} | anti={antithesis_count(base_txt)}) ===")
         print(base_txt)
 
+    if args.mode in ("cross-frame", "in-turn"):
+        cfg_sc = dataclasses.replace(
+            GrailSCConfig.stock_technical(),
+            opening_alpha_boost=0.45,
+            opening_alpha_steps=28,
+        )
+        res = generate_sc(
+            model, tok, pos_ids, neg_ids, args.prompt,
+            cfg=cfg_sc, max_new_tokens=args.max_tokens, proj_dim=args.proj_dim, seed=args.seed,
+        )
+        g_txt = res["text"]
+        print(f"\n=== GRAIL ({args.mode} | {res['tok_s']:.1f} tok/s | {res['words']}w | >5n={res['rare5_pct']:.1f}% | stem_echo={res['stem_echo']:.3f} | anti={antithesis_count(g_txt)}) ===")
+        print(g_txt)
+        return
+
+    in_ids = torch.tensor([pos_ids], dtype=torch.long, device=model.device)
     proc = GrailLogitsProcessor(
         tokenizer=tok,
         lm_head_weight=model.get_output_embeddings().weight,
@@ -153,12 +205,12 @@ def _run_torch(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     t0 = time.perf_counter()
     out_g = model.generate(
-        **inputs, do_sample=True, temperature=1.0, top_p=1.0, top_k=0,
+        input_ids=in_ids, do_sample=True, temperature=1.0, top_p=1.0, top_k=0,
         logits_processor=[proc], max_new_tokens=args.max_tokens,
     )
     dt = time.perf_counter() - t0
-    n_g = out_g.shape[1] - inputs["input_ids"].shape[1]
-    g_txt = tok.decode(out_g[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+    n_g = out_g.shape[1] - in_ids.shape[1]
+    g_txt = tok.decode(out_g[0][in_ids.shape[1]:], skip_special_tokens=True).strip()
     print(f"\n=== GRAIL ({n_g/max(dt,1e-6):.1f} tok/s | {len(g_txt.split())}w | stem_echo={stem_echo_score(g_txt):.3f} | anti={antithesis_count(g_txt)}) ===")
     print(g_txt)
 

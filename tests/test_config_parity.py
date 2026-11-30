@@ -84,6 +84,8 @@ class TestBackendParity(unittest.TestCase):
             "use_basin_fork",
             "max_fork_surp",
             "min_para_words",
+            "min_tokens_before_eos",
+            "anti_byline_opener",
             "allow_poetry",
         ):
             self.assertIn(required, fields)
@@ -123,6 +125,8 @@ class TestBackendParity(unittest.TestCase):
             "neg_refresh_window",
             "colon_semi_cooldown_steps",
             "min_para_words",
+            "min_tokens_before_eos",
+            "anti_byline_opener",
             "ns_fast_lam",
             "ns_slow_lam",
             "local_freq_lam",
