@@ -1,6 +1,6 @@
 # Side-by-Side Unedited Prose Comparisons
 
-Every pair below comes from the same unmodified open-weight model (`Qwen3.6-35B-A3B`) and prompt. Only the sampler changes. Detectors reported: `Mesmer-9B` P(Human) (**higher is better**), `Desklib`, `TMR`, and `ModernBERT` AI% (**lower is better**), plus blind cross-family `Gemma-4-12B-it` ratings (1 to 10 Accuracy / Coherence / Naturalness).
+Every pair below comes from the same unmodified open-weight model (`Qwen3.6-35B-A3B` or `Gemma-4-12B-it`) and prompt. Only the sampler changes. Detectors reported: `Mesmer-9B` P(Human) (**higher is better**), `Desklib`, `TMR`, and `ModernBERT` AI% (**lower is better**), plus blind cross-family ratings (1 to 10 Accuracy / Coherence / Naturalness).
 
 ---
 
@@ -119,3 +119,39 @@ Every pair below comes from the same unmodified open-weight model (`Qwen3.6-35B-
 > This poles-apart pair represent nothing alike. From a probability distribution perspective, a creative word choice re-distributes mass from low-likelihood words to a few promising candidates. A partially spelled word, on the other hand, is by definition strongly confident about where it wants to go.
 >
 > If you apply a flat cutoff to the second half of a partially spelled word, you frequently block the path to its final destination, producing noticeably gibberish completions.
+
+---
+
+## 6. Cross-Family Chat Prose (`Gemma-4-12B-it`): *The Sound of an Empty Parking Garage* (Judge `10 / 9 / 9`, `7W–1L` A/B)
+
+| Sampler (`Gemma-4-12B-it`, Chat Mode) | Speed | Words | Desklib AI% | TMR AI% | ModernBERT AI% | Stem Echo | Blind `Qwen3.6` Judge |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `min_p` (`T=0.8, min_p=0.05`) | 42.9 tok/s | 291 | 100.0% | 98.5% | 98.7% | 0.192 | 10 / 9 / 9 |
+| **In-Turn `GRAIL-SC + Fork`** | **28.2 tok/s** | **307** | **77.2%** | **89.6%** | **38.4%** | **0.094** | **10 / 9 / 9** |
+
+### Baseline (`min_p`)
+
+> ## The Architecture of Solitude: A Study of the Nocturnal Parking Garage
+>
+> There is a specific category of liminality that exists only in the transition between utility and abandonment. It is the architecture of the "in-between"—the spaces designed for movement that are currently devoid of it. The parking garage at night is perhaps the most profound manifestation of this state. Stripped of the frantic commerce of the day, it transforms from a utilitarian vessel of transit into a cathedral of industrial solitude, defined by a peculiar geometry of light, acoustics, and an almost heavy, tactile stillness.
+
+### In-Turn `GRAIL-SC + Fork`
+
+> The low hum of the building exists just before you step inside, a dull vibration in the concrete and steel that feels like a held breath. Once the heavy door swings shut, the noise of the street—the hiss of tires on wet asphalt and the distant, rhythmic thrum of the highway—snaps into a different category. It stops being city noise and becomes a hollow resonance. In here, the air is thick and still, carrying a damp weight that smells of old rubber and old oil. Every drop of water from a leaky roof pipe hits the concrete with a flat, dry thud, the sound traveling across the wide bays...
+
+---
+
+## 7. Cross-Family Essay (`Gemma-4-12B-it`): *What Paper Road Atlases Taught You About Distance* (Judge `10 / 10 / 9`)
+
+| Sampler (`Gemma-4-12B-it`, Chat Mode) | Speed | Words | Desklib AI% | TMR AI% | ModernBERT AI% | Stem Echo | Blind `Qwen3.6` Judge |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `min_p` (`T=0.8, min_p=0.05`) | 43.5 tok/s | 284 | 99.9% | 97.6% | 98.6% | 0.174 | 10 / 10 / 9 |
+| **In-Turn `GRAIL-SC + Fork`** | **29.4 tok/s** | **316** | **71.4%** | **74.8%** | 97.1% | **0.102** | **10 / 10 / 9** |
+
+### Baseline (`min_p`)
+
+> The transition from the paper road map to the turn-by-turn GPS represents more than a technological leap in navigation; it marks a fundamental shift in human cognition. It is a move from "spatial literacy"—the ability to conceptualize the world as a cohesive, proportional whole—to "point-to-point" navigation, where the world is reduced to a series of immediate instructions. In moving from paper to pixels, we have gained unparalleled precision but lost a profound sense of geographical orientation.
+
+### In-Turn `GRAIL-SC + Fork`
+
+> To hold a large paper road map is to hold a giant, flat rumor of the world. When your thumb grazes the thick, matte page, you aren't just looking at a road; you are looking at the whole country at once. You see the way a river snakes through a valley for fifty miles, curving until it ducks behind a mountain range that turns gray and faded on the print. There was a physical intimacy in that kind of geography. To move your finger across a map was to perform a manual piece of surveying. You had to squint at tiny black lines to see if a town sat on a river or a main artery...

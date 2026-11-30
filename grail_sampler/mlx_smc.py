@@ -22,6 +22,7 @@ import mlx.core as mx
 import numpy as np
 
 from .common import (
+    ABSTRACT_OPENER_RE,
     LATINATE_NOM_RE,
     RLHF_BLOAT_WORDS,
     WEB_ARTIFACT_RE,
@@ -143,6 +144,8 @@ class GrailSMCSampler:
             sc -= 2.2
         if BAD_OPENER_RE.search(btxt):
             sc -= 4.5
+        if ABSTRACT_OPENER_RE.search(btxt):
+            sc -= 5.5
         if WEB_ARTIFACT_RE.search(btxt):
             sc -= 6.0
         if cfg.anti_antithesis > 0.0:

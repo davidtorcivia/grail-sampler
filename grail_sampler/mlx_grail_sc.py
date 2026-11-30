@@ -32,6 +32,7 @@ import mlx.core as mx
 import numpy as np
 
 from .common import (
+    ABSTRACT_OPENER_RE,
     ANTITHESIS_COMMA_PIVOTS,
     ANTITHESIS_HEDGE_WORDS,
     ANTITHESIS_RE,
@@ -219,6 +220,138 @@ def make_batched_sc_stepper(lm, pos_ids: list[int], neg_ids: list[int]):
     step_both.refresh_neg = refresh_neg  # type: ignore[attr-defined]
     step_both.bcache = bcache  # type: ignore[attr-defined]
     step_both.lm = lm  # type: ignore[attr-defined]
+    return zp_0, zn_0, step_both, snap, rollback
+
+
+def make_draft_sc_stepper(
+    lm_pos,
+    tok_pos,
+    pos_ids: list[int],
+    lm_neg,
+    tok_neg,
+    neg_ids: list[int],
+):
+    """Cross-size / cross-tokenizer draft-contrastive stepper for GRAIL-SC.
+
+    Runs `lm_pos` at native `B = 1` speed while contrasting against a smaller instruct draft model
+    `lm_neg` (`log P_large_doc - alpha * log P_small_chat`). Automatically detects whether `tok_pos`
+    and `tok_neg` share token IDs; when tokenizers differ, builds a vectorized `[V_pos]` lookup table
+    mapping shared vocabulary pieces (~99.9% of English words across Qwen3.6 <-> Qwen3) and advances
+    `lm_neg` incrementally on decoded text.
+    """
+    from mlx_lm.models.cache import make_prompt_cache
+
+    cp = make_prompt_cache(lm_pos)
+    cn = make_prompt_cache(lm_neg)
+    zp_0 = lm_pos(mx.array([pos_ids], dtype=mx.int32), cache=cp)[0, -1].astype(mx.float32)
+    zn_raw0 = lm_neg(mx.array([neg_ids], dtype=mx.int32), cache=cn)[0, -1].astype(mx.float32)
+    mx.eval(zp_0, zn_raw0)
+
+    v_pos = int(zp_0.shape[0])
+    v_neg = int(zn_raw0.shape[0])
+    vp_dict = tok_pos.get_vocab()
+    vn_dict = tok_neg.get_vocab()
+    same_tok = (v_pos == v_neg) and (len(vp_dict) == len(vn_dict)) and all(
+        vn_dict.get(k) == i for k, i in list(vp_dict.items())[:256]
+    )
+
+    if same_tok:
+        valid_map_mx = None
+        safe_map_mx = None
+        zn_0 = zn_raw0
+    else:
+        map_arr = np.full(v_pos, -1, dtype=np.int32)
+        for piece, pid in vp_dict.items():
+            if 0 <= pid < v_pos:
+                nid = vn_dict.get(piece)
+                if nid is not None and 0 <= nid < v_neg:
+                    map_arr[pid] = nid
+        valid_map_mx = mx.array(map_arr >= 0)
+        safe_map_mx = mx.array(np.maximum(map_arr, 0), dtype=mx.int32)
+        zn_0 = mx.where(valid_map_mx, zn_raw0[safe_map_mx], -mx.inf)
+        mx.eval(zn_0)
+
+    # Track generated pos tokens & synced neg tokens for exact cross-tokenizer alignment
+    gen_pos_ids: list[int] = []
+    synced_neg_ids: list[int] = []
+    last_zn: list[mx.array] = [zn_0]
+
+    def _map_zn(zn_raw: mx.array) -> mx.array:
+        if same_tok:
+            return zn_raw
+        assert valid_map_mx is not None and safe_map_mx is not None
+        return mx.where(valid_map_mx, zn_raw[safe_map_mx], -mx.inf)
+
+    def step_both(toks_1d_or_2d: mx.array) -> tuple[mx.array, mx.array]:
+        t_pos = toks_1d_or_2d[None, :] if toks_1d_or_2d.ndim == 1 else toks_1d_or_2d
+        zp_new = lm_pos(t_pos, cache=cp)[0, -1].astype(mx.float32)
+        if same_tok:
+            zn_new = lm_neg(t_pos, cache=cn)[0, -1].astype(mx.float32)
+            last_zn[0] = zn_new
+            return zp_new, zn_new
+
+        # Cross-tokenizer incremental sync: decode accumulated pos tokens, re-encode with tok_neg
+        new_pids = [int(x) for x in t_pos[0].tolist()]
+        gen_pos_ids.extend(new_pids)
+        full_txt = tok_pos.decode(gen_pos_ids, skip_special_tokens=True)
+        target_nids = tok_neg.encode(full_txt, add_special_tokens=False)
+        # Find longest common prefix with already-fed neg tokens
+        lcp = 0
+        lim = min(len(synced_neg_ids), len(target_nids))
+        while lcp < lim and synced_neg_ids[lcp] == target_nids[lcp]:
+            lcp += 1
+        if lcp == len(synced_neg_ids) and len(target_nids) > lcp:
+            delta = target_nids[lcp:]
+            zn_raw = lm_neg(mx.array([delta], dtype=mx.int32), cache=cn)[0, -1].astype(mx.float32)
+            synced_neg_ids.extend(delta)
+            zn_new = _map_zn(zn_raw)
+            last_zn[0] = zn_new
+        elif lcp < len(synced_neg_ids):
+            # Rare BPE merge boundary changed prior token: rebuild tiny draft cache cleanly from neg_ids + tail
+            cn_fresh = make_prompt_cache(lm_neg)
+            tail_n = target_nids[-64:]
+            zn_raw = lm_neg(mx.array([neg_ids + tail_n], dtype=mx.int32), cache=cn_fresh)[0, -1].astype(mx.float32)
+            cn[:] = cn_fresh
+            synced_neg_ids[:] = list(target_nids)
+            zn_new = _map_zn(zn_raw)
+            last_zn[0] = zn_new
+        else:
+            zn_new = last_zn[0]
+        return zp_new, zn_new
+
+    def snap():
+        return (
+            snapshot_mlx_cache(cp),
+            snapshot_mlx_cache(cn),
+            list(gen_pos_ids),
+            list(synced_neg_ids),
+            last_zn[0],
+        )
+
+    def rollback(s, n_drop: int = 0) -> None:
+        sp, sn, gp, gn, lz = s
+        restore_mlx_cache(cp, sp, n_drop)
+        restore_mlx_cache(cn, sn, 0)
+        gen_pos_ids[:] = gp
+        synced_neg_ids[:] = gn
+        last_zn[0] = lz
+
+    def refresh_neg(tail_ids: list[int]) -> mx.array:
+        cn_new = make_prompt_cache(lm_neg)
+        if same_tok:
+            seq = neg_ids + list(tail_ids)
+        else:
+            tail_txt = tok_pos.decode(list(tail_ids), skip_special_tokens=True)
+            seq = neg_ids + tok_neg.encode(tail_txt, add_special_tokens=False)
+        zn_raw = lm_neg(mx.array([seq], dtype=mx.int32), cache=cn_new)[0, -1].astype(mx.float32)
+        zn_mapped = _map_zn(zn_raw)
+        mx.eval(zn_mapped)
+        cn[:] = cn_new
+        last_zn[0] = zn_mapped
+        return zn_mapped
+
+    step_both.refresh_neg = refresh_neg  # type: ignore[attr-defined]
+    step_both.is_draft_stepper = True  # type: ignore[attr-defined]
     return zp_0, zn_0, step_both, snap, rollback
 
 
@@ -506,6 +639,7 @@ class GrailSCSampler:
             "cur_sent_vec_cnt": 0,
             "prev_sent_vec": None,
             "sub_clamps": 0,
+            "total_steps": 0,
             "neg_sent_age": -1,
             "prev_was_neg": False,
             "just_semi_pivot": False,
@@ -540,6 +674,7 @@ class GrailSCSampler:
             "cur_sent_vec_cnt": 0,
             "prev_sent_vec": st["prev_sent_vec"],
             "sub_clamps": st["sub_clamps"],
+            "total_steps": st["total_steps"],
             "neg_sent_age": -1,
             "prev_was_neg": False,
             "just_semi_pivot": False,
@@ -753,7 +888,12 @@ class GrailSCSampler:
             safe_llr = mx.where(active, lpr_cand - ln_cand, 0.0)
             raw_llr = mx.clip(safe_llr, -cfg.delta_clip, cfg.delta_clip)
             d_rlhf = mx.where(active, raw_llr * jsd_gate_mx, 0.0)
-            tangent_deltas.append((d_rlhf, cfg.alpha * thermo_gain * phase_mult, False))
+            open_boost = (
+                cfg.opening_alpha_boost * max(0.0, 1.0 - state["total_steps"] / max(cfg.opening_alpha_steps, 1))
+                if cfg.opening_alpha_boost > 0.0
+                else 0.0
+            )
+            tangent_deltas.append((d_rlhf, (cfg.alpha + open_boost) * thermo_gain * phase_mult, False))
 
         if cfg.use_nullspace_repel and not in_quotes:
             if self.lm_norm is not None:
@@ -950,6 +1090,7 @@ class GrailSCSampler:
 
     def _update_state(self, state: dict[str, Any], nxt: int, surp: float, llr: float, colon_semi_cd: int = 0) -> str:
         piece = self.piece_by_tid[nxt] if 0 <= nxt < self.vocab_size else self.tok.decode([nxt])
+        state["total_steps"] = state.get("total_steps", 0) + 1
         state["surp_win"].append(surp)
         state["llr_win"].append(llr)
         if len(state["surp_win"]) > 64:
@@ -1121,7 +1262,14 @@ class GrailSCSampler:
                     mx.eval(u_b)
                     bvec_np = np.array(u_b.tolist(), dtype=np.float32)
 
-            sc = 2.4 * llr_mean - abs(s_mean - 2.65) * 0.9 - abs(r5 - 0.155) * 4.5
+            sc = 3.4 * llr_mean - abs(s_mean - 2.60) * 0.9 - abs(r5 - 0.155) * 4.5
+            spikes = sum(1 for s in bsurps if s > 9.5)
+            if spikes > 0:
+                sc -= 2.0 * spikes
+            nz_llrs = [x for x in bllrs if abs(x) > 1e-4]
+            if len(nz_llrs) >= 6:
+                pos_frac = sum(1 for x in nz_llrs if x > 0.05) / len(nz_llrs)
+                sc += 0.85 * (pos_frac - 0.45)
             if s_mean > cfg.max_fork_surp:
                 sc -= 3.2 * (s_mean - cfg.max_fork_surp)
             if s_mean < 1.80:
@@ -1130,6 +1278,8 @@ class GrailSCSampler:
                 sc -= 2.5
             if BAD_OPENER_RE.search(btxt):
                 sc -= 4.5
+            if ABSTRACT_OPENER_RE.search(btxt):
+                sc -= 5.5
             if WEB_ARTIFACT_RE.search(btxt):
                 sc -= 6.0
             if cfg.anti_antithesis > 0.0 and ANTITHESIS_RE.search(btxt):

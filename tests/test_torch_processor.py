@@ -634,6 +634,57 @@ def test_v010_cross_frame_control_ban_and_fp16_proj() -> None:
     assert torch.isfinite(out_sc[15])
 
 
+def test_v011_surge_dualfail_inturn_and_gram_riemann() -> None:
+    from grail_sampler import (
+        ABSTRACT_OPENER_RE,
+        build_cross_frame_prompts,
+        build_inturn_contrast_prompts,
+    )
+
+    class _ChatTok(_DummyTokenizer):
+        def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False):
+            return "\n".join(f"{m['role']}:{m['content']}" for m in msgs) + "\nassistant:"
+
+    tok = _ChatTok()
+    _, _, neg_chat = build_cross_frame_prompts(tok, "Explain B-trees.", title_hint="B-Trees", neg_style="chat")
+    _, _, neg_dual = build_cross_frame_prompts(tok, "Explain B-trees.", title_hint="B-Trees", neg_style="chat_textbook")
+    assert len(neg_dual) >= len(neg_chat)
+
+    pos_it, neg_it = build_inturn_contrast_prompts(tok, "Explain B-trees.", title_hint="B-Trees")
+    assert len(pos_it) > 0 and len(neg_it) > 0
+
+    assert ABSTRACT_OPENER_RE.search("This paper reveals two hidden failures.") is not None
+    assert ABSTRACT_OPENER_RE.search("We provide analytic bounds on perplexity.") is not None
+    assert ABSTRACT_OPENER_RE.search("The low hum of the building exists just before you step inside.") is None
+
+    # Opening Alpha Surge: step 0 applies larger contrastive shift than step 30 (after decay window)
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    sc = GrailSCLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailSCConfig(alpha=0.60, opening_alpha_boost=0.50, opening_alpha_steps=20, kl_budget=1.5),
+    )
+    zp = torch.full((V,), -4.0)
+    zn = torch.full((V,), -4.0)
+    zp[15], zn[15] = 2.0, 0.0
+    zp[16], zn[16] = 1.5, 3.0
+    zp[2], zn[2] = 1.0, 1.0
+    out_early, _ = sc.step_logits(zp, zn)
+    gap_early = float((out_early[15] - out_early[16]).item())
+    sc.state["total_steps"] = 30
+    out_late, _ = sc.step_logits(zp, zn)
+    gap_late = float((out_late[15] - out_late[16]).item())
+    assert gap_early > gap_late + 0.05
+
+    # Gram-matrix riemann_compose_torch handles duplicate & zero deltas without NaN
+    z_r = torch.randn(32)
+    d1, d2 = torch.randn(32), torch.randn(32)
+    out_r = riemann_compose_torch(
+        z_r, [(d1, 1.0, False), (2.0 * d1, 0.5, False), (torch.zeros(32), 0.7, False), (d2, 0.8, True)], kl_budget=0.25
+    )
+    assert torch.all(torch.isfinite(out_r))
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -676,6 +727,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_v010_cross_frame_control_ban_and_fp16_proj(self) -> None:
         test_v010_cross_frame_control_ban_and_fp16_proj()
+
+    def test_v011_surge_dualfail_inturn_and_gram_riemann(self) -> None:
+        test_v011_surge_dualfail_inturn_and_gram_riemann()
 
 
 if __name__ == "__main__":

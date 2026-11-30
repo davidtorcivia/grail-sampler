@@ -96,6 +96,25 @@ WEB_ARTIFACT_RE = re.compile(
     re.I,
 )
 
+# Academic-abstract, textbook-explainer, and generic AI opening clichés penalized inside opening forks
+ABSTRACT_OPENER_RE = re.compile(
+    r"(?:"
+    r"^\s*(?:this\s+(?:paper|study|tutorial|article|guide|essay)\s+(?:reveals|unpacks|examines|explores|investigates|presents|discusses|formalizes)|"
+    r"we\s+(?:provide\s+analytic|formalize\s+this|propose|present|investigate|analyze)\b|"
+    r"in\s+this\s+(?:paper|article|essay|guide|tutorial)\b|"
+    r"people\s+(?:often|frequently)\s+(?:maintain|think|assume|believe)\b|"
+    r"(?:the|a)\s+(?:scent|aroma|sound)\s+that\s+wafts\b|"
+    r"in\s+(?:a|the)\s+(?:bustling|modern|contemporary|fast-paced)\s+(?:city|world|era|digital)\b|"
+    r"have\s+been\s+a\s+popular\s+mode\s+of\b)"
+    r")",
+    re.I,
+)
+
+DUAL_NEG_TEXTBOOK_SYSTEM = (
+    "You are a helpful AI assistant. Write a formal, comprehensive textbook overview "
+    "or encyclopedia summary with balanced transitions, structured definitions, and neutral tone."
+)
+
 
 def antithesis_count(text: str) -> int:
     """Count balanced contrastive antithesis clichés ('is not X; it is Y', 'not by X, but by Y', 'no X, only Y')."""
@@ -234,11 +253,13 @@ def build_cross_frame_prompts(
     user_prompt: str,
     title_hint: str = "",
     opener: str = "",
+    neg_style: str = "chat",
 ) -> tuple[str, list[int], list[int]]:
     """Build positive document-continuation and negative chat-assistant token IDs for Cross-Frame GRAIL-SC.
 
     Running `log P(x | doc_continuation) - alpha * log P(x | chat_assistant)` subtracts the model's
     exact multi-layer RLHF assistant distribution for the same topic in pure logit space.
+    Set `neg_style="chat_textbook"` to subtract both assistant voice and textbook/encyclopedia flatness.
     Returns `(pos_doc_str, pos_ids, neg_chat_ids)`.
     """
     pos_str = auto_document_frame(user_prompt, title_hint=title_hint, style="editorial")
@@ -248,7 +269,13 @@ def build_cross_frame_prompts(
     bos_id = getattr(tokenizer, "bos_token_id", None)
     if isinstance(bos_id, int) and bos_id >= 0 and (not pos_ids or pos_ids[0] != bos_id):
         pos_ids = [bos_id] + pos_ids
-    msgs = [{"role": "user", "content": user_prompt}]
+    if neg_style == "chat_textbook":
+        msgs = [
+            {"role": "system", "content": DUAL_NEG_TEXTBOOK_SYSTEM},
+            {"role": "user", "content": user_prompt},
+        ]
+    else:
+        msgs = [{"role": "user", "content": user_prompt}]
     neg_str = ""
     if hasattr(tokenizer, "apply_chat_template"):
         try:
@@ -266,6 +293,60 @@ def build_cross_frame_prompts(
         neg_str = f"User: {user_prompt}\nAssistant:\n"
     neg_ids = list(tokenizer.encode(neg_str, add_special_tokens=False))
     return pos_str, pos_ids, neg_ids
+
+
+def build_inturn_contrast_prompts(
+    tokenizer,
+    user_prompt: str,
+    title_hint: str = "",
+    prefill: str = "",
+) -> tuple[list[int], list[int]]:
+    """Build in-turn positive/negative chat prompts for strictly chat-turn models (e.g., Gemma-4-12B-it).
+
+    Keeps both streams inside the model's native turn template while contrasting a direct,
+    plainspoken voice (+ optional assistant-turn opening prefill) against a formal textbook/RLHF
+    assistant prior. Returns `(pos_ids, neg_ids)`.
+    """
+    def _render(msgs: list[dict[str, str]]) -> str:
+        if hasattr(tokenizer, "apply_chat_template"):
+            try:
+                return tokenizer.apply_chat_template(
+                    msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                )
+            except TypeError:
+                try:
+                    return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+                except ValueError:
+                    pass
+            except ValueError:
+                pass
+        return f"User: {msgs[-1]['content']}\nAssistant:\n"
+
+    pos_user = (
+        f"{user_prompt.strip()}\n"
+        "Write in plainspoken, concrete continuous prose with specific details and everyday verbs. "
+        "No headings, bullet points, or generic summaries."
+    )
+    pos_str = _render([{"role": "user", "content": pos_user}])
+    if prefill.strip():
+        pos_str = f"{pos_str}{prefill.strip()}"
+    elif title_hint.strip():
+        pos_str = f"{pos_str}{title_hint.strip()}\n\n"
+
+    neg_msgs = [
+        {"role": "system", "content": DUAL_NEG_TEXTBOOK_SYSTEM},
+        {"role": "user", "content": user_prompt.strip()},
+    ]
+    neg_str = _render(neg_msgs)
+    if prefill.strip():
+        neg_str = f"{neg_str}{prefill.strip()}"
+    elif title_hint.strip():
+        neg_str = f"{neg_str}{title_hint.strip()}\n\n"
+
+    return (
+        list(tokenizer.encode(pos_str, add_special_tokens=False)),
+        list(tokenizer.encode(neg_str, add_special_tokens=False)),
+    )
 
 
 def extract_prompt_stems(text: str) -> set[str]:
@@ -431,6 +512,8 @@ class GrailSCConfig:
     tail_floor_nats: float = 0.0        # Human tail floor (e.g. 9.5 nats); prunes >9.5n BPE glitches while keeping 5-9n tail unclipped
     probe_temp: float = 1.0             # Optional JSD probe temp (>1.0 keeps JSD sensitive on collapsed chat-mode junctions)
     neg_refresh_window: int = 0         # Paragraph-level negative-stream anchor refresh window (e.g. 96 tok prevents LLR dilution)
+    opening_alpha_boost: float = 0.0    # Extra contrastive alpha over the opening sentence (decays linearly to 0 over opening_alpha_steps)
+    opening_alpha_steps: int = 28       # Token window over which opening_alpha_boost linearly decays back to base alpha
     min_para_words: int = 35
     ns_fast_lam: float = 0.90
     ns_slow_lam: float = 0.80

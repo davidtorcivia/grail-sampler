@@ -15,7 +15,7 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 - **Keeps surprisal inside a bounded band:** Raises temperature during flat passages (`s < 2.15`) and cools down noisy passages (`s > 2.68`).
 - **Damps common AI phrasing habits:** Penalizes contrastive antithesis (`not merely/just/simply ...; it / but`), repeated colons and semicolons (`colon_semi_cooldown_steps=28`), discourse clichés (`Furthermore`, `Crucially`), and non-prompt nominalizations (`-tion`, `-ment`, `-ity`) outside quotes.
 - **Optional contrastive and beam modes for aligned chat models:**
-  - **`GRAIL-SC` (Batched `B=2`, ~84% native speed):** Subtracts a second stream's log-probabilities (`log P_+ - alpha * log P_-`) gated by Jensen-Shannon divergence. In **Cross-Frame mode** (`build_cross_frame_prompts`), the positive stream runs document continuation and the negative stream runs the model's own chat-assistant template on the same question.
+  - **`GRAIL-SC` (Batched `B=2`, ~84% native speed):** Subtracts a second stream's log-probabilities (`log P_+ - alpha * log P_-`) gated by Jensen-Shannon divergence, with optional **Opening Alpha Surge** (`opening_alpha_boost`) over the first sentence. Supports **Cross-Frame mode** (`build_cross_frame_prompts`, `neg_style="chat_textbook"`), **In-Turn Prefill Contrast** (`build_inturn_contrast_prompts`) for strictly chat-turn models like `Gemma-4`, and **Cross-Size / Cross-Tokenizer Draft Contrast** (`make_draft_sc_stepper`).
   - **`GRAIL-SMC` & `Fast-SMC` (Batched `B=4` or `B=6`):** Advances parallel candidates and resamples at sentence boundaries using model-internal surprisal wave contrast, LLR, and stem-echo penalties. Setting `beam_collapse_at=100` runs the beam over the opening sentences and then collapses to `B=1` or `B=2` (`29–36 tok/s`).
 
 ![GRAIL and GRAIL-SC Pipeline](assets/tail_split_architecture.svg)
@@ -32,7 +32,7 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 
 ## Before and After Samples
 
-Every comparison below uses the exact same unmodified public model (`Qwen3.6-35B-A3B`) and prompt. Only the sampler changes. Detectors reported: `Mesmer-9B` P(Human) (**higher is better**) and `Desklib`, `TMR`, `ModernBERT` AI% (**lower is better**), plus a blind cross-family `Gemma-4-12B-it` judge scoring Accuracy / Coherence / Naturalness from 1 to 10.
+Every comparison below uses the exact same unmodified public model (`Qwen3.6-35B-A3B` or `Gemma-4-12B-it`) and prompt. Only the sampler changes. Detectors reported: `Mesmer-9B` P(Human) (**higher is better**) and `Desklib`, `TMR`, `ModernBERT` AI% (**lower is better**), plus blind cross-family ratings (1 to 10 Accuracy / Coherence / Naturalness).
 
 ### 1. Literary Essay (*The Uses of Boredom*)
 
@@ -61,6 +61,16 @@ Every comparison below uses the exact same unmodified public model (`Qwen3.6-35B
 
 - **`GRAIL-SC` (589 words | Desklib `4.1%` AI | TMR `1.8%` AI | ModernBERT `1.7%` AI | Judge `9 / 9 / 9`):**
   > *"When you query a database, the hardware does not care about your algebra. It cares about electrons moving through transistors and magnetic flux switching in platters or charge traps in silicon. To understand why traditional B-trees often beat Log-Structured Merge-trees, specifically for point lookups, you have to look past SQL execution plans and watch how the CPU bus, memory hierarchy, and storage controller tick. A B-tree is a balanced tree where every node lives on disk or RAM, usually in eight-kilobyte or sixteen-kilobyte pages. When you search for a specific key, the engine walks the root down to a leaf. On a hard drive, this is catastrophic. A modern spindle takes nine milliseconds to move a read/write head and wait for rotation. If your index is deep, you might spawn twelve separate mechanical seeks. That is nearly a hundred milliseconds of pure stall time. The CPU sits idle. You are bounded by the physical limitation of aluminum spinning in a vacuum."*
+
+### 4. Observational Prose (Chat Mode, *The Sound of an Empty Parking Garage*, Stock `Gemma-4-12B-it`)
+
+- **Standard `min_p` (`T=0.8, min_p=0.05` | Desklib `100.0%` AI | TMR `98.5%` AI | ModernBERT `98.7%` AI | Stem Echo `0.192`):**
+  > *"## The Architecture of Solitude: A Study of the Nocturnal Parking Garage*
+  >
+  > *There is a specific category of liminality that exists only in the transition between utility and abandonment. It is the architecture of the 'in-between'—the spaces designed for movement that are currently devoid of it. The parking garage at night is perhaps the most profound manifestation of this state. Stripped of the frantic commerce of the day, it transforms from a utilitarian vessel of transit into a cathedral of industrial solitude..."*
+
+- **In-Turn `GRAIL-SC + Fork` (`28.2 tok/s`, 307 words | Desklib `77.2%` AI | ModernBERT `38.4%` AI | Stem Echo `0.094` | Blind `Qwen3.6` Judge `10 / 9 / 9`):**
+  > *"The low hum of the building exists just before you step inside, a dull vibration in the concrete and steel that feels like a held breath. Once the heavy door swings shut, the noise of the street—the hiss of tires on wet asphalt and the distant, rhythmic thrum of the highway—snaps into a different category. It stops being city noise and becomes a hollow resonance. In here, the air is thick and still, carrying a damp weight that smells of old rubber and old oil. Every drop of water from a leaky roof pipe hits the concrete with a flat, dry thud..."*
 
 See [`samples/side_by_side_comparisons.md`](samples/side_by_side_comparisons.md) for longer unedited side-by-side transcripts.
 
@@ -99,7 +109,7 @@ proc = GrailLogitsProcessor(
     lm_head_weight=model.get_output_embeddings().weight,
     prompt_text=prompt,
     cfg=GrailConfig.goldilocks(),
-    proj_dim=128,  # 128-dim FP16 semantic projection (32x smaller, ~3.9 ms/tok on MPS)
+    proj_dim=128,  # 128-dim FP16 semantic projection (32x smaller, ~3.3 ms/tok on MPS)
 )
 
 # Pass temperature=1.0, top_p=1.0, top_k=0 so generation_config defaults do not re-clip the tail.
@@ -162,7 +172,7 @@ print(res["text"])
 
 1. **Skip negative "don't write X" rules:** Telling a model not to use `"is not X; it is Y"` puts that pattern into attention. Dropping that line reduced opening antithesis hits on `Qwen3.6-35B-A3B` from 3 to 0. Describe the desired style positively instead.
 2. **Avoid binary `"X vs. Y"` titles for open exposition:** Adversarial titles push models into repetitive `"not because of X, but because of Y"` pivots.
-3. **Document continuation vs. chat templates:** Strictly chat-turn models (like `Gemma-4-12B-it`) do not handle raw document continuation reliably, even under `min_p`. For those models, stay in chat mode with single-stream `GRAIL` or same-frame `GRAIL-SC`. For base-capable instruct models (like `Qwen3.6`), Cross-Frame `GRAIL-SC` (`build_cross_frame_prompts`) removes chat-mode tail collapse in logit space.
+3. **Document continuation vs. chat templates:** Strictly chat-turn models (like `Gemma-4-12B-it`) do not handle bare raw-document continuation reliably, even under `min_p`. For those models, stay in chat mode using `build_inturn_contrast_prompts` (`7W–1L` blind A/B vs. `min_p` on `Gemma-4-12B-it`). For base-capable instruct models (like `Qwen3.6`), Cross-Frame `GRAIL-SC` (`build_cross_frame_prompts`) removes chat-mode tail collapse in logit space.
 
 ---
 
@@ -191,15 +201,25 @@ Evaluated on stock `Qwen3.6-35B-A3B` across 12 diverse prompts (3 systems engine
 | **`Fast-SMC`** (`B=4 -> B=1` at 100 tok) | **36.3 tok/s** | 0.6% / 0.2% (0/12, 2.1%) | 52.8% (5/12) | 71.0% | 49.0% | 0.192 | 2 | **8.1 / 8.4 / 5.8** | 7W – 5L |
 | **`Fast-SC-SMC`** (`B=6 -> B=2` at 100 tok) | **28.9 tok/s** | 29.3% / 5.6% (3/12, **99.6%**) | **44.9% (6/12)** | 64.5% | **21.8%** | **0.177** | 2 | 7.6 / 7.2 / 6.5 | 7W – 5L |
 | **`Cross-Frame GRAIL-SC`** (`B=2`, no fork) | **35.2 tok/s** | **47.0% / 35.6% (6/12, 99.4%)** | 53.9% (4/12) | **59.0%** | 32.7% | 0.197 | **0** | 7.1 / 7.2 / 6.3 | **8W – 3L – 1T** |
-| **`Cross-Frame GRAIL-SC + Fork`** (`B=2 + B=8`) | **29.1 tok/s** | 33.0% / 0.2% (4/12, 96.0%) | 61.5% (3/12) | 66.8% | 30.7% | 0.185 | **0** | **8.4 / 8.2 / 7.2** | **8W – 4L** |
+| **`Cross-Frame GRAIL-SC + Fork`** (`B=2 + B=8`) | 29.1 tok/s | 33.0% / 0.2% (4/12, 96.0%) | 61.5% (3/12) | 66.8% | 30.7% | 0.185 | **0** | 8.4 / 8.2 / 7.2 | 8W – 4L |
+| **`Dual-Failure + Surge + Fork`** (`chat_textbook`, `B=2 + B=8`) | **31.0 tok/s** | 35.7% / 2.6% (4/12, **99.9%**) | **42.5% (5/12)** | 59.5% | 29.4% | 0.212 | 1 | **8.6 / 8.3 / 8.2** | **9W – 3L** |
+| **`Draft-Contrast`** (`Qwen3.6-35B` vs. `Qwen3-4B`, `n=6`*) | 20.9 tok/s | **47.1% / 42.6% (3/6, 99.9%)** | **11.8% (5/6)** | **43.3%** | **1.7%** | 0.217 | **0** | 7.5 / 7.0 / 7.7 | 4W – 2L |
 
-- **Cross-Frame `GRAIL-SC` (`B=2`, `35.2 tok/s`)** raises `Mesmer-9B` from `0.0%` (`0/12`) to **`47.0%` mean / `35.6%` median (`6/12 >= 50%` human)** with **`0/12` antithesis** and an **`8W–3L–1T` blind A/B win rate** over `min_p`.
-- Adding the batched opening fork (`Cross-Frame GRAIL-SC + Fork`, `29.1 tok/s`) raises blind judge Accuracy to **`8.4`** and Naturalness to **`7.2`** (vs. `7.6` and `5.5` for `min_p`).
-- Collapsing the beam after token 100 (`Fast-SMC` / `Fast-SC-SMC`) speeds up SMC by **`+55%` to `+77%`** over running `B=4` or `B=6` for the full sequence.
+*\*Draft-Contrast evaluated on a balanced 6-prompt subset (2 technical, 2 science, 1 literary, 1 essay) using `make_draft_sc_stepper` with automatic 99.9% English vocabulary alignment across tokenizers.*
+
+- **Dual-Failure Cross-Frame + Opening Surge + Fork (`31.0 tok/s`)** reaches **`8.6 / 8.3 / 8.2`** blind cross-family ratings (`+1.0` Accuracy and `+2.7` Naturalness over `min_p`), **`9W–3L` blind A/B wins**, **`99.9%` peak `Mesmer-9B`**, and cuts `Desklib` to `42.5%`.
+- **Cross-Size Draft-Contrast (`Qwen3.6-35B` vs. `Qwen3-4B-Instruct`)** cuts `Desklib` to **`11.8%` (`5/6 <= 20%`)** and `ModernBERT` to **`1.7%` (`6/6` sweep)** with **`47.1%` mean / `42.6%` median `Mesmer-9B`** and **`0/6` antithesis**.
+- **Cross-Family In-Turn Contrast on `Gemma-4-12B-it` (8 Balanced Prompts, Native Chat Turn, Blind `Qwen3.6` Judge):**
+
+| Sampler (`Gemma-4-12B-it`, 8 Prompts) | Speed | Avg Words | Desklib AI% | TMR AI% | ModernBERT AI% | Stem Echo | Judge Acc / Coh / Nat | Blind A/B vs. `min_p` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `min_p` (`T=0.8, min_p=0.05`, chat) | 44.0 tok/s | 264 | 99.8% | 96.5% | 96.4% | 0.250 | 8.6 / 8.6 / 8.0 | baseline |
+| **`In-Turn GRAIL-SC`** (`B=2`, Surge) | **35.0 tok/s** | 308 | **60.9%** | **49.7%** | 37.1% | **0.144** | 8.8 / 8.2 / **9.0** | **7W – 1L** |
+| **`In-Turn GRAIL-SC + Fork`** (`B=2 + B=8`) | 29.4 tok/s | 308 | 68.1% | 53.8% | **33.7%** | 0.167 | **8.9 / 9.0 / 8.9** | **7W – 1L** |
 
 ### 2. Throughput & Memory (Apple Silicon MLX & PyTorch MPS)
 
-`GRAIL` runs its token updates on GPU with a single Metal sync per token, a compiled finalizer, on-demand batched opening forks (`make_batched_grail_stepper`), and a 128-dim FP16 semantic table (`63.6 MB` for a 248k vocabulary, 32x smaller than FP32). On PyTorch MPS (`151,936` vocab, `proj_dim=128` FP16), vectorized 1-sync `GrailLogitsProcessor` runs in **`3.90 ms/tok`** (`4.89 ms/tok` for `GrailSCLogitsProcessor`).
+`GRAIL` runs its token updates on GPU with a single Metal sync per token, a compiled finalizer, on-demand batched opening forks (`make_batched_grail_stepper`), and a 128-dim FP16 semantic table (`63.6 MB` for a 248k vocabulary, 32x smaller than FP32). On PyTorch MPS (`151,936` vocab, `proj_dim=128` FP16), fused static-bias + Gram-matrix `GrailLogitsProcessor` runs in **`3.30 ms/tok`** (`3.67 ms/tok` for `GrailSCLogitsProcessor`, `-36%` to `-37%` faster than baseline PyTorch).
 
 ![GRAIL Throughput and Memory](assets/v07_speed_and_memory.svg)
 

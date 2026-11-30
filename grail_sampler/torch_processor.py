@@ -93,12 +93,48 @@ def _normalize_lm_head_torch(
     return w
 
 
+def _prestep_and_stats_torch(z_mod: torch.Tensor, ws_mask: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Fused top-k prestep returning `(cand_vals, cand_ids, finite_k, p_k, stats_4)`."""
+    cand_vals, cand_ids = torch.topk(z_mod, k=k, largest=True, sorted=True)
+    finite_k = torch.isfinite(cand_vals)
+    lp_k = cand_vals - torch.logsumexp(cand_vals, dim=-1)
+    zero = torch.zeros((), device=z_mod.device, dtype=z_mod.dtype)
+    p_k = torch.where(finite_k, torch.exp(lp_k), zero)
+    safe_lp = torch.where(finite_k, lp_k, zero)
+    H_t = -torch.sum(p_k * safe_lp)
+    V_t = torch.sum(p_k * ((-safe_lp - H_t) ** 2))
+    ws_mass_t = torch.sum(torch.where(ws_mask[cand_ids], p_k, zero))
+    top1_ws_t = ws_mask[cand_ids[0]].to(z_mod.dtype)
+    stats_4 = torch.stack((H_t, V_t, ws_mass_t, top1_ws_t))
+    return cand_vals, cand_ids, finite_k, p_k, stats_4
+
+
+def _finalize_tail_torch(
+    z_mod: torch.Tensor,
+    cand_ids: torch.Tensor,
+    cand_vals: torch.Tensor,
+    tail_floor_nats: float,
+    eff_temp: float,
+    neg_inf: torch.Tensor,
+) -> torch.Tensor:
+    """Write modified top-k back into full unclipped logits, apply tail floor and temperature."""
+    z_mod[cand_ids] = cand_vals
+    if tail_floor_nats > 0.0:
+        floor_cut = torch.max(cand_vals) - tail_floor_nats
+        z_mod = torch.where(z_mod >= floor_cut, z_mod, neg_inf)
+    return z_mod / eff_temp
+
+
 def riemann_compose_torch(
     z_base: torch.Tensor,
     deltas: list[tuple[torch.Tensor, float, bool]],
     kl_budget: float = 0.30,
 ) -> torch.Tensor:
-    """Branchless Fisher-Rao Gram-Schmidt composition inside an exact 2nd-order KL trust region."""
+    """Gram-matrix vectorized Fisher-Rao Gram-Schmidt composition inside an exact 2nd-order KL trust region."""
+    active_deltas = [(raw_d, float(w), orth) for raw_d, w, orth in deltas if w != 0.0]
+    if not active_deltas:
+        return z_base
+
     finite = torch.isfinite(z_base)
     has_fin = torch.any(finite)
     zeros = torch.zeros_like(z_base)
@@ -107,41 +143,85 @@ def riemann_compose_torch(
     p = torch.where(finite, torch.exp(lp), zeros)
     p = p / torch.clamp(torch.sum(p), min=1e-12)
 
-    need_orth_z = any(orth for _, w, orth in deltas if w != 0.0)
-    if need_orth_z:
+    # Stack all M active tangent deltas into ONE [M, K] tensor and center in one matvec
+    D = torch.stack([torch.where(finite, d, zeros) for d, _, _ in active_deltas], dim=0)
+    D_c = D - (D @ p)[:, None]
+
+    # Orthogonalize any orth_to_z rows against z_cent in one vectorized op
+    if any(orth for _, _, orth in active_deltas):
         z_safe = torch.where(finite, z_base, zeros)
         z_cent = _fisher_center(p, z_safe)
         z_var = _fisher_cov(p, z_cent, z_cent)
         z_var_ok = z_var > 1e-6
-    else:
-        z_cent = None
-        z_var = None
-        z_var_ok = None
+        cov_z = (D_c * p[None, :]) @ z_cent
+        omask = torch.tensor([1.0 if orth else 0.0 for _, _, orth in active_deltas], device=z_base.device, dtype=z_base.dtype)[:, None]
+        proj_z = omask * (cov_z / torch.clamp(z_var, min=1e-6))[:, None] * z_cent[None, :]
+        D_c = torch.where(z_var_ok, D_c - proj_z, D_c)
 
-    basis: list[tuple[torch.Tensor, torch.Tensor]] = []
-    one = torch.ones((), device=z_base.device, dtype=z_base.dtype)
-    total = torch.zeros_like(z_base)
+    # Single [M, M] Fisher Gram matrix (M <= 8); solve tiny M x M MGS in Python/float64 (zero tiny GPU dispatches!)
+    G = (D_c * p[None, :]) @ D_c.T
+    M = int(G.shape[0])
+    G_l = G.detach().cpu().tolist()
+    C_l: list[list[float]] = []
+    bvars_l: list[float] = []
+    for i in range(M):
+        ci = [0.0] * M
+        ci[i] = 1.0
+        for j in range(i):
+            bv = bvars_l[j]
+            if bv > 1e-10:
+                cj = C_l[j]
+                # <ci, cj>_G = sum_{a,b} ci[a] * G[a][b] * cj[b]
+                proj = 0.0
+                for a in range(M):
+                    ca = ci[a]
+                    if ca != 0.0:
+                        ga = G_l[a]
+                        s_b = 0.0
+                        for b in range(M):
+                            cb = cj[b]
+                            if cb != 0.0:
+                                s_b += ga[b] * cb
+                        proj += ca * s_b
+                proj /= bv
+                for a in range(M):
+                    ci[a] -= proj * cj[a]
+        var_i = 0.0
+        for a in range(M):
+            ca = ci[a]
+            if ca != 0.0:
+                ga = G_l[a]
+                s_b = 0.0
+                for b in range(M):
+                    cb = ci[b]
+                    if cb != 0.0:
+                        s_b += ga[b] * cb
+                var_i += ca * s_b
+        if var_i > 1e-10:
+            C_l.append(ci)
+            bvars_l.append(var_i)
+        else:
+            C_l.append([0.0] * M)
+            bvars_l.append(0.0)
 
-    for raw_d, weight, orth_to_z in deltas:
-        if weight == 0.0:
-            continue
-        d = _fisher_center(p, torch.where(finite, raw_d, zeros))
-        if orth_to_z and z_cent is not None and z_var is not None and z_var_ok is not None:
-            proj_z = (_fisher_cov(p, d, z_cent) / torch.clamp(z_var, min=1e-6)) * z_cent
-            d = torch.where(z_var_ok, d - proj_z, d)
-        for bv, bvar in basis:
-            d = d - (_fisher_cov(p, d, bv) / bvar) * bv
-        d = _fisher_center(p, d)
-        dvar = _fisher_cov(p, d, d)
-        active = dvar > 1e-10
-        d_eff = torch.where(active, d, zeros)
-        basis.append((d_eff, torch.where(active, dvar, one)))
-        total = total + weight * d_eff
-
-    tot_norm = torch.sqrt(torch.clamp(_fisher_cov(p, total, total), min=0.0))
+    comb_l = [0.0] * M
+    for i, (_, w, _) in enumerate(active_deltas):
+        ci = C_l[i]
+        for a in range(M):
+            comb_l[a] += w * ci[a]
+    tot_var = 0.0
+    for a in range(M):
+        ca = comb_l[a]
+        if ca != 0.0:
+            ga = G_l[a]
+            for b in range(M):
+                tot_var += ca * ga[b] * comb_l[b]
+    tot_norm = math.sqrt(max(0.0, tot_var))
     max_rad = math.sqrt(max(1e-6, 2.0 * kl_budget))
-    clip_scale = torch.clamp(max_rad / torch.clamp(tot_norm, min=1e-6), max=1.0)
-    out = torch.where(finite, z_base + clip_scale * total, z_base)
+    clip_scale = min(1.0, max_rad / max(tot_norm, 1e-6))
+    comb_t = torch.tensor([c * clip_scale for c in comb_l], device=z_base.device, dtype=z_base.dtype)
+    total = comb_t @ D_c
+    out = torch.where(finite, z_base + total, z_base)
     return torch.where(has_fin, out, z_base)
 
 
@@ -464,6 +544,7 @@ class GrailLogitsProcessor:
         vocab_size: int | None = None,
         proj_dim: int | None = None,
         lm_dtype: torch.dtype | None = None,
+        compile_kernels: bool = False,
     ):
         self.tok = tokenizer
         self.cfg = cfg or GrailConfig()
@@ -495,9 +576,26 @@ class GrailLogitsProcessor:
         self._neg_inf = torch.tensor(float("-inf"), device=self.device, dtype=torch.float32)
         self._zero = torch.tensor(0.0, device=self.device, dtype=torch.float32)
         self._idx_96 = torch.arange(96, device=self.device, dtype=torch.long)
+        self._static_bias = self._make_static_bias()
+        self._prestep_fn = _prestep_and_stats_torch
+        self._finalize_fn = _finalize_tail_torch
+        if compile_kernels and hasattr(torch, "compile"):
+            try:
+                self._prestep_fn = torch.compile(_prestep_and_stats_torch)
+                self._finalize_fn = torch.compile(_finalize_tail_torch)
+            except Exception:
+                pass
         self.copy_trigrams = _build_copy_trigrams_torch(tokenizer, anchor_copy_text) or None
         self.rng = torch.Generator(device="cpu").manual_seed(self.cfg.seed)
         self.reset()
+
+    def _make_static_bias(self) -> torch.Tensor:
+        bias = torch.zeros(self.tbl.vocab_size, dtype=torch.float32, device=self.device)
+        if self.prompt_is_latin:
+            bias = torch.where(self.tbl.non_latin_mask, bias - 12.0, bias)
+        if self.tbl.has_control_ban:
+            bias = torch.where(self.tbl.control_mask, self._neg_inf, bias)
+        return bias
 
     def reset(self) -> None:
         self._prompt_len: int | None = None
@@ -620,15 +718,13 @@ class GrailLogitsProcessor:
         if z.numel() > self.tbl.vocab_size:
             self.tbl.ensure_size(int(z.numel()))
             self.vocab_size = self.tbl.vocab_size
+            self._static_bias = self._make_static_bias()
         self.prompt_stem_mask = _ensure_counter_size(st, self.prompt_stem_mask, int(z.numel()), self.device)
         lse_base = torch.logsumexp(z, dim=-1)
         self._last_base_lp = z - lse_base
 
-        z_mod = z.clone()
-        if self.tbl.has_control_ban:
-            z_mod = torch.where(self.tbl.control_mask[: z_mod.numel()], self._neg_inf, z_mod)
-        if self.prompt_is_latin:
-            z_mod = torch.where(self.tbl.non_latin_mask[: z_mod.numel()], z_mod - 12.0, z_mod)
+        # Single fused static bias pass (replaces z.clone() + control_mask + non_latin_mask passes)
+        z_mod = z + self._static_bias[: z.numel()]
         if self.copy_trigrams and len(st["last_two_ids"]) == 2:
             banned_next = self.copy_trigrams.get(st["last_two_ids"])
             if banned_next:
@@ -637,17 +733,9 @@ class GrailLogitsProcessor:
                         z_mod[b_id] = z_mod[b_id] - 14.0
 
         k = min(96, int(z_mod.numel()))
-        cand_vals, cand_ids = torch.topk(z_mod, k=k, largest=True, sorted=True)
-        finite_k = torch.isfinite(cand_vals)
-        lp_k = cand_vals - torch.logsumexp(cand_vals, dim=-1)
-        p_k = torch.where(finite_k, torch.exp(lp_k), self._zero)
-        safe_lp = torch.where(finite_k, lp_k, self._zero)
-        H_t = -torch.sum(p_k * safe_lp)
-        V_t = torch.sum(p_k * ((-safe_lp - H_t) ** 2))
-        ws_mass_t = torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, self._zero))
-        top1_ws_t = self.tbl.ws_mask[cand_ids[0]].to(torch.float32)
+        cand_vals, cand_ids, finite_k, p_k, stats_4 = self._prestep_fn(z_mod, self.tbl.ws_mask, k)
         # Single device->host sync for all four summary scalars
-        H, V, ws_mass, top1_ws_f = torch.stack((H_t, V_t, ws_mass_t, top1_ws_t)).tolist()
+        H, V, ws_mass, top1_ws_f = stats_4.tolist()
         top1_is_ws = top1_ws_f > 0.5
 
         # 1. Word-Boundary vs. Subword-Continuation Tail Split
@@ -854,11 +942,8 @@ class GrailLogitsProcessor:
                 cand_vals = torch.where(to_drop, cand_vals - 6.0, cand_vals)
 
         # Write modified top-k directly back into FULL UNCLIPPED vocabulary logits (preserves -inf without NaN!)
-        z_mod[cand_ids] = cand_vals
-        if cfg.tail_floor_nats > 0.0:
-            floor_cut = torch.max(cand_vals) - cfg.tail_floor_nats
-            z_mod = torch.where(z_mod >= floor_cut, z_mod, self._neg_inf)
-        return (z_mod / eff_temp).to(device=scores_1d.device, dtype=scores_1d.dtype)
+        out_f = self._finalize_fn(z_mod, cand_ids, cand_vals, cfg.tail_floor_nats, eff_temp, self._neg_inf)
+        return out_f.to(device=scores_1d.device, dtype=scores_1d.dtype)
 
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
         if scores.shape[0] != 1:
@@ -894,6 +979,7 @@ class GrailSCLogitsProcessor:
         vocab_size: int | None = None,
         proj_dim: int | None = None,
         lm_dtype: torch.dtype | None = None,
+        compile_kernels: bool = False,
     ):
         self.tok = tokenizer
         self.cfg = cfg or GrailSCConfig()
@@ -924,8 +1010,25 @@ class GrailSCLogitsProcessor:
         self.idx_6 = torch.arange(6, device=self.device, dtype=torch.long)
         self._neg_inf = torch.tensor(float("-inf"), device=self.device, dtype=torch.float32)
         self._zero = torch.tensor(0.0, device=self.device, dtype=torch.float32)
+        self._static_bias = self._make_static_bias()
+        self._prestep_fn = _prestep_and_stats_torch
+        self._finalize_fn = _finalize_tail_torch
+        if compile_kernels and hasattr(torch, "compile"):
+            try:
+                self._prestep_fn = torch.compile(_prestep_and_stats_torch)
+                self._finalize_fn = torch.compile(_finalize_tail_torch)
+            except Exception:
+                pass
         self.copy_trigrams = _build_copy_trigrams_torch(tokenizer, anchor_copy_text) or None
         self.reset()
+
+    def _make_static_bias(self) -> torch.Tensor:
+        bias = torch.zeros(self.tbl.vocab_size, dtype=torch.float32, device=self.device)
+        if self.prompt_is_latin:
+            bias = torch.where(self.tbl.non_latin_mask, bias - 12.0, bias)
+        if self.tbl.has_control_ban:
+            bias = torch.where(self.tbl.control_mask, self._neg_inf, bias)
+        return bias
 
     def reset(self) -> None:
         self._last_pos_lp: torch.Tensor | None = None
@@ -958,6 +1061,7 @@ class GrailSCLogitsProcessor:
             "cur_sent_vec_cnt": 0,
             "prev_sent_vec": None,
             "sub_clamps": 0,
+            "total_steps": 0,
             "neg_sent_age": -1,
             "prev_was_neg": False,
             "just_semi_pivot": False,
@@ -970,6 +1074,7 @@ class GrailSCLogitsProcessor:
         if self._last_pos_lp is not None and 0 <= nxt < self._last_pos_lp.numel():
             surp = float(-self._last_pos_lp[nxt].item())
         st = self.state
+        st["total_steps"] = st.get("total_steps", 0) + 1
         piece = self.tbl.piece_by_tid[nxt] if 0 <= nxt < len(self.tbl.piece_by_tid) else self.tok.decode([nxt])
         st["surp_win"].append(surp)
         if len(st["surp_win"]) > 64:
@@ -1061,18 +1166,13 @@ class GrailSCLogitsProcessor:
         if n_tok > self.tbl.vocab_size:
             self.tbl.ensure_size(int(n_tok))
             self.vocab_size = self.tbl.vocab_size
+            self._static_bias = self._make_static_bias()
         self.prompt_stem_mask = _ensure_counter_size(st, self.prompt_stem_mask, int(n_tok), self.device)
 
-        if self.tbl.has_control_ban:
-            cm = self.tbl.control_mask[:n_tok]
-            zp = torch.where(cm, self._neg_inf, zp)
-            zn = torch.where(cm, self._neg_inf, zn)
-            zpr = torch.where(cm, self._neg_inf, zpr) if z_prior is not None else zp
-        if self.prompt_is_latin:
-            nl_m = self.tbl.non_latin_mask[:n_tok]
-            zp = torch.where(nl_m, zp - 12.0, zp)
-            zn = torch.where(nl_m, zn - 12.0, zn)
-            zpr = torch.where(nl_m, zpr - 12.0, zpr) if z_prior is not None else zp
+        sb = self._static_bias[:n_tok]
+        zp = zp + sb
+        zn = zn + sb
+        zpr = (zpr + sb) if z_prior is not None else zp
 
         lse_p = torch.logsumexp(zp, dim=-1)
         lse_n = torch.logsumexp(zn, dim=-1)
@@ -1080,18 +1180,10 @@ class GrailSCLogitsProcessor:
         self._last_pos_lp = zp - lse_p
 
         k = min(96, int(n_tok))
-        cand_raw_pos, cand_ids = torch.topk(zp, k=k, largest=True, sorted=True)
+        cand_raw_pos, cand_ids, finite_k, p_k, stats_4 = self._prestep_fn(zp, self.tbl.ws_mask, k)
         cand_neg = zn[cand_ids]
         cand_prior = zpr[cand_ids] if z_prior is not None else cand_raw_pos
-
-        finite_k = torch.isfinite(cand_raw_pos)
-        lp_k = cand_raw_pos - torch.logsumexp(cand_raw_pos, dim=-1)
-        p_k = torch.where(finite_k, torch.exp(lp_k), self._zero)
-        safe_lp_k = torch.where(finite_k, lp_k, self._zero)
-        H_pos_t = -torch.sum(p_k * safe_lp_k)
-        ws_mass_t = torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, self._zero))
-        top1_ws_t = self.tbl.ws_mask[cand_ids[0]].to(torch.float32)
-        H_pos, ws_mass, top1_ws_f = torch.stack((H_pos_t, ws_mass_t, top1_ws_t)).tolist()
+        H_pos, _, ws_mass, top1_ws_f = stats_4.tolist()
         top1_is_ws = top1_ws_f > 0.5
 
         if (not top1_is_ws) and ws_mass < 0.20:
@@ -1229,7 +1321,12 @@ class GrailSCLogitsProcessor:
             )
             safe_llr = torch.where(active, lpr_cand - ln_cand, self._zero)
             d_rlhf = torch.clamp(safe_llr, -cfg.delta_clip, cfg.delta_clip)
-            eff_alpha = cfg.alpha * thermo_gain * jsd_gate * phase_mult
+            open_boost = (
+                cfg.opening_alpha_boost * max(0.0, 1.0 - st.get("total_steps", 0) / max(cfg.opening_alpha_steps, 1))
+                if cfg.opening_alpha_boost > 0.0
+                else 0.0
+            )
+            eff_alpha = (cfg.alpha + open_boost) * thermo_gain * jsd_gate * phase_mult
             if eff_alpha > 1e-4:
                 tangent_deltas.append((d_rlhf, eff_alpha, False))
 
@@ -1314,8 +1411,5 @@ class GrailSCLogitsProcessor:
             tangent_deltas.append((syn_t, 0.65 * cfg.anti_syntax_echo, False))
 
         cand_vals = riemann_compose_torch(cand_pos, tangent_deltas, kl_budget=cfg.kl_budget) if tangent_deltas else cand_pos
-        z_mod[cand_ids] = cand_vals
-        if cfg.tail_floor_nats > 0.0:
-            floor_cut = torch.max(cand_vals) - cfg.tail_floor_nats
-            z_mod = torch.where(z_mod >= floor_cut, z_mod, self._neg_inf)
-        return (z_mod / eff_temp).to(device=z_pos.device, dtype=z_pos.dtype), jsd_gate
+        out_f = self._finalize_fn(z_mod, cand_ids, cand_vals, cfg.tail_floor_nats, eff_temp, self._neg_inf)
+        return out_f.to(device=z_pos.device, dtype=z_pos.dtype), jsd_gate
