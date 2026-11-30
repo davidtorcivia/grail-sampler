@@ -32,32 +32,37 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 
 ## Before and After Samples
 
-All outputs below come from unmodified public open-weight models (`Qwen3.6-35B-A3B` and `Gemma-4-12B-it`). Only the sampler changes. Detectors reported: `Mesmer-9B` P(Human) (**higher is better**) and `Desklib`, `TMR`, `ModernBERT` AI% (**lower is better**), plus a blind cross-family `Gemma-4-12B-it` judge scoring Accuracy / Coherence / Naturalness from 1 to 10.
+Every comparison below uses the exact same unmodified public model (`Qwen3.6-35B-A3B`) and prompt. Only the sampler changes. Detectors reported: `Mesmer-9B` P(Human) (**higher is better**) and `Desklib`, `TMR`, `ModernBERT` AI% (**lower is better**), plus a blind cross-family `Gemma-4-12B-it` judge scoring Accuracy / Coherence / Naturalness from 1 to 10.
 
-### 1. Science Prose (*Wild Yeast and Hearth Bread*, Stock `Qwen3.6-35B-A3B`)
+### 1. Literary Essay (*The Uses of Boredom*)
 
-- **Cross-Frame `GRAIL-SC` (`B=2`, `33.6 tok/s`, 318 words | Mesmer `98.6%` Human | Desklib `6.9%` AI | TMR `3.3%` AI | ModernBERT `1.8%` AI | Judge `9 / 9 / 9`):**
-  > *"The difference comes from wild yeast. Every environment has its own microscopic ecology and, as far as bakers are concerned, what's under discussion here is its yeast population. Bakers work with nature when they rely on wild yeast. Factors like humidity, temperature and available food groups will cause one baker's wild yeast to multiply faster than another baker's, giving one heftier loaf and the other loaf with less oven spring.*
-  >
-  > *When a baker relies on commercial yeast, the wild yeast doesn't so much matter. And yet, bakers who use only wild yeast need to recognize more than the unpredictable, fruiting aspect to their cultures..."*
-
-### 2. Literary Essay (*The Uses of Boredom*, Stock `Qwen3.6-35B-A3B`)
-
-- **Standard `min_p` (`T=0.8, min_p=0.05` | Mesmer `0.2%` Human | Desklib `99.98%` AI):**
-  > *"But boredom is not a waste. It is a signal. When we are bored, our brain is looking for a different kind of stimulation and will seek out something more meaningful. Boredom is not the enemy of productivity. It is the soil in which it grows."*
+- **Standard `min_p` (`T=0.8, min_p=0.05` | Mesmer `0.0%` Human | Desklib `100.0%` AI | TMR `98.7%` AI | ModernBERT `98.9%` AI):**
+  > *"Boredom, often perceived as a negative state, can actually be a valuable tool in various aspects of life. In the workplace, it can serve as a catalyst for creativity and problem-solving. When employees are not overly stimulated or distracted, they may find themselves in a state of mind that allows for innovative thinking and the exploration of new ideas."*
 
 - **`GRAIL-SC-SMC` (328 words | Mesmer `98.8%` Human | Desklib `1.5%` AI | ModernBERT `5.1%` AI | Judge `9 / 9 / 9`):**
   > *"Boredom isn't quite like sleepiness. If you start to nod off, you may still try to stay awake, if you've got somewhere you need to be, someone you need to see, or only just a hotel room to get to before you can fall into a well-deserved slumber.*
   >
-  > *The emotional discomfort of boredom is more like how uncomfortable it is at a party of which you disapprove, for moral or cultural reasons. You want to leave, but can't. You're just sitting there, staring at the walls, and counting the annoying little flashes of light. Or – as Samuel Johnson once did – sitting in an uninteresting conversation. 'I was desperate for a quarrel', he wrote, 'but nobody chose to give me the pleasure.'"*
+  > *The emotional discomfort of boredom is more like how uncomfortable it is at a party of which you disapprove, for moral or cultural reasons. You want to leave, but can't. You're just sitting there, staring at the walls, and counting the annoying little flashes of light. Or – as Samuel Johnson once did – sitting in an uninteresting conversation. 'I was desperate for a quarrel', he wrote, 'but nobody chose to give me the pleasure.'*
+  >
+  > *Boredom gets mixed up with sleepiness, because both are states of under-stimulation, but sleepiness at least comes with hopes. Once you've closed your eyes and let the moment take you, there's something restorative in the waiting. Boredom has none of that."*
 
-### 3. Systems Engineering Essay (Chat Mode, B-Trees vs. LSM-Trees, Stock `Qwen3.6-35B-A3B`)
+### 2. Science Prose (*Wild Yeast and Acid Balance in Hearth Bread*)
 
-- **Standard `min_p` (same topic | Desklib `95.0%` AI | ModernBERT `98.8%` AI):** opens with *"is not merely a relic of legacy architecture but a testament to..."*
-- **`GRAIL-SC-SMC` (589 words | Desklib `2.4%` AI | TMR `1.5%` AI | ModernBERT `2.2%` AI | Judge `9 / 10 / 9`):**
-  > *"When you stare at a latency graph for a storage engine, you are mostly looking at where your CPU cycles die in hardware trenches. The difference between a B-tree index and a Log-Structured Merge-tree often boils down to how aggressively each system tries to keep data in random-access memory versus how far it has to dig into spinning rust or expensive NVMe drives to answer a simple query. A B-tree is a multi-level hierarchy of fixed-size pages, usually four kilobytes or eight kilobytes, arranged in a tree structure where internal nodes hold just pointers and search keys."*
+- **Standard `min_p` (`T=0.8, min_p=0.05` | Mesmer `0.0%` Human | Desklib `100.0%` AI | TMR `98.5%` AI | ModernBERT `98.9%` AI):**
+  > *"Why? The answer is wild yeast. Wild yeast is the living organism that makes bread rise. It's also the source of the flavor and texture of hearth bread. Without wild yeast, a hearth bread would be a flat, dense cracker. But wild yeast is a fickle beast. It's sensitive to temperature and humidity. It's also sensitive to acid. Let's take a look at how acid impacts hearth bread."*
 
-See [`samples/side_by_side_comparisons.md`](samples/side_by_side_comparisons.md) for full unedited transcripts.
+- **Cross-Frame `Fast-SC-SMC` (`33.7 tok/s`, 307 words | Mesmer `99.5%` Human | Desklib `0.9%` AI | TMR `2.7%` AI | ModernBERT `11.2%` AI):**
+  > *"The problem lies mainly with wild yeast. Yeast, just like bacteria, varies from place to place. The species of yeast (and bacteria) vary from zone to zone, building to building, floor to floor, even within the same square foot. This being our fermenting medium, it offers a huge variance in speed and acidity at any given time in the mixing, fermentation, shaping and final bake of hearth bread (or any bread). Water is also a major factor for acid balance since it is never pure (think distilled vs filtered vs tap)."*
+
+### 3. Systems Engineering (Chat Mode, *B-Trees vs. LSM-Trees*)
+
+- **Standard `min_p` (`T=0.8, min_p=0.05` | Desklib `95.0%` AI | ModernBERT `98.8%` AI):**
+  > *"The enduring dominance of B-trees in read-heavy, low-latency transactional systems is not merely a relic of legacy architecture but a testament to the profound physical advantages of in-place updates and predictable memory access patterns. While Log-Structured Merge Trees (LSM-trees) have revolutionized write-throughput for massive-scale storage engines by amortizing random writes into sequential appends, they introduce a suite of structural penalties that become glaring liabilities when the workload shifts toward frequent, concurrent point lookups."*
+
+- **`GRAIL-SC` (589 words | Desklib `4.1%` AI | TMR `1.8%` AI | ModernBERT `1.7%` AI | Judge `9 / 9 / 9`):**
+  > *"When you query a database, the hardware does not care about your algebra. It cares about electrons moving through transistors and magnetic flux switching in platters or charge traps in silicon. To understand why traditional B-trees often beat Log-Structured Merge-trees, specifically for point lookups, you have to look past SQL execution plans and watch how the CPU bus, memory hierarchy, and storage controller tick. A B-tree is a balanced tree where every node lives on disk or RAM, usually in eight-kilobyte or sixteen-kilobyte pages. When you search for a specific key, the engine walks the root down to a leaf. On a hard drive, this is catastrophic. A modern spindle takes nine milliseconds to move a read/write head and wait for rotation. If your index is deep, you might spawn twelve separate mechanical seeks. That is nearly a hundred milliseconds of pure stall time. The CPU sits idle. You are bounded by the physical limitation of aluminum spinning in a vacuum."*
+
+See [`samples/side_by_side_comparisons.md`](samples/side_by_side_comparisons.md) for longer unedited side-by-side transcripts.
 
 ---
 
