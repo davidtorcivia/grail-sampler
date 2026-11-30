@@ -820,6 +820,9 @@ class GrailLogitsProcessor:
 
         # Write modified top-k directly back into FULL UNCLIPPED vocabulary logits (preserves -inf without NaN!)
         z_mod[cand_ids] = cand_vals
+        if cfg.tail_floor_nats > 0.0:
+            floor_cut = torch.max(cand_vals) - cfg.tail_floor_nats
+            z_mod = torch.where(z_mod >= floor_cut, z_mod, torch.tensor(float("-inf"), device=self.device))
         return (z_mod / eff_temp).to(device=scores_1d.device, dtype=scores_1d.dtype)
 
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
@@ -1141,8 +1144,19 @@ class GrailSCLogitsProcessor:
             lpr_cand = (cand_prior - lse_pr) if z_prior is not None else lp_cand
             ln_cand = cand_neg - lse_n
             p_abs = torch.where(finite_k, torch.exp(lp_cand), torch.zeros_like(lp_cand))
-            pr_abs = torch.where(torch.isfinite(lpr_cand), torch.exp(lpr_cand), torch.zeros_like(lpr_cand)) if z_prior is not None else p_abs
-            q_abs = torch.where(torch.isfinite(ln_cand), torch.exp(ln_cand), torch.zeros_like(ln_cand))
+            if cfg.probe_temp > 1.0:
+                safe_lp_k = torch.where(finite_k, lp_k, torch.zeros_like(lp_k))
+                H_pos = float(-torch.sum(p_k * safe_lp_k).item())
+                t_pr = cfg.probe_temp if H_pos < 0.95 else 1.0
+                pr_fin = torch.isfinite(lpr_cand)
+                ln_fin = torch.isfinite(ln_cand)
+                pr_s = lpr_cand / t_pr
+                ln_s = ln_cand / t_pr
+                pr_abs = torch.where(pr_fin, torch.exp(pr_s - torch.logsumexp(pr_s, dim=-1)), torch.zeros_like(lpr_cand))
+                q_abs = torch.where(ln_fin, torch.exp(ln_s - torch.logsumexp(ln_s, dim=-1)), torch.zeros_like(ln_cand))
+            else:
+                pr_abs = torch.where(torch.isfinite(lpr_cand), torch.exp(lpr_cand), torch.zeros_like(lpr_cand)) if z_prior is not None else p_abs
+                q_abs = torch.where(torch.isfinite(ln_cand), torch.exp(ln_cand), torch.zeros_like(ln_cand))
             p_n = pr_abs / torch.clamp(torch.sum(pr_abs), min=1e-12)
             q_n = q_abs / torch.clamp(torch.sum(q_abs), min=1e-12)
             m_n = 0.5 * (p_n + q_n)
@@ -1246,4 +1260,7 @@ class GrailSCLogitsProcessor:
 
         cand_vals = riemann_compose_torch(cand_pos, tangent_deltas, kl_budget=cfg.kl_budget) if tangent_deltas else cand_pos
         z_mod[cand_ids] = cand_vals
+        if cfg.tail_floor_nats > 0.0:
+            floor_cut = torch.max(cand_vals) - cfg.tail_floor_nats
+            z_mod = torch.where(z_mod >= floor_cut, z_mod, torch.tensor(float("-inf"), device=self.device))
         return (z_mod / eff_temp).to(device=z_pos.device, dtype=z_pos.dtype), jsd_gate

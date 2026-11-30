@@ -430,46 +430,46 @@ def make_architecture_svg() -> pathlib.Path:
 
 
 def make_speed_and_memory_chart() -> pathlib.Path:
-    """Dual-panel chart: Step 92 Qwen3.6-35B-A3B throughput & lm_norm memory footprint."""
-    w, h = 920, 390
+    """Dual-panel chart: Step 97 v0.8.0 Qwen3.6-35B-A3B throughput & lm_norm memory footprint."""
+    w, h = 920, 405
     parts: list[str] = []
     parts.append(
         f'  <text x="32" y="36" font-family="{FONT}" font-size="17" font-weight="700" fill="{C_TEXT}">'
-        'GRAIL v0.7 Throughput &amp; Memory Optimization (Apple Silicon, Qwen3.6-35B-A3B)</text>'
+        'GRAIL v0.8 Throughput &amp; Memory Optimization (Apple Silicon, Qwen3.6-35B-A3B)</text>'
     )
     parts.append(
         f'  <text x="32" y="55" font-family="{FONT}" font-size="12" fill="{C_MUTED}">'
-        'Branchless 2-eval Metal hot loop + Batched B=2 GRAIL-SC (2.08x vs v0.5) + JL-128 FP16 unembedding (32x smaller).</text>'
+        '@mx.compile + mx.async_eval (98.0% of std_minp!) + Batched B=8 S1/P-Fork GRAIL-SC (+32%) + JL-128 FP16 (32x smaller).</text>'
     )
 
     # Left panel: horizontal bar chart of tok/s
-    lx, ly, lw, lh = 195, 86, 375, 250
-    parts.append(f'  <text x="32" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">Decode Throughput (tok/s, Higher Better)</text>')
-    for tick in (0, 10, 20, 30, 40, 50):
-        xx = lx + (tick / 50.0) * lw
+    lx, ly, lw, lh = 212, 86, 360, 265
+    parts.append(f'  <text x="32" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">Decode Throughput (tok/s, Step 97)</text>')
+    for tick in (0, 10, 20, 30, 40, 45):
+        xx = lx + (tick / 45.0) * lw
         parts.append(f'  <line x1="{xx:.1f}" y1="{ly}" x2="{xx:.1f}" y2="{ly + lh}" stroke="{C_GRID}" stroke-width="1"/>')
         parts.append(f'  <text x="{xx:.1f}" y="{ly + lh + 16}" text-anchor="middle" font-family="{MONO}" font-size="10" fill="{C_MUTED}">{tick}</text>')
     parts.append(f'  <line x1="{lx}" y1="{ly}" x2="{lx}" y2="{ly + lh}" stroke="{C_AXIS}" stroke-width="1.2"/>')
 
     speed_bars = [
-        ("std_minp (baseline)", 44.3, C_MUTED, "100%"),
-        ("GRAIL v0.5 (old)", 28.1, "#93C5FD", "63%"),
-        ("GRAIL v0.7 (FP16 / JL-128)", 38.9, C_TEAL, "88% (+38%)"),
-        ("GRAIL-SC v0.5 (seq)", 15.6, "#FCA5A5", "35%"),
-        ("GRAIL-SC v0.7 (Batched B=2)", 32.4, C_BLUE, "73% (2.08x)"),
-        ("GRAIL-SMC v0.7 (B=4)", 19.7, C_VIOLET, "4 particles"),
-        ("GRAIL-SC-SMC (K=3, B=6)", 18.4, C_AMBER, "6 streams"),
+        ("std_minp (baseline)", 39.7, C_MUTED, "100%"),
+        ("GRAIL v0.8 (no-fork)", 38.9, C_TEAL, "98.0%"),
+        ("GRAIL-SC v0.8 (B=2)", 32.1, C_BLUE, "81% (2.1x)"),
+        ("GRAIL-SC v0.8 (+B=8 Fork)", 26.1, "#2563EB", "+32% fork"),
+        ("GRAIL-SMC v0.8 (B=4)", 20.5, C_VIOLET, "4 part."),
+        ("GRAIL-SC-SMC (K=3, B=6)", 18.2, C_AMBER, "6 str."),
+        ("GRAIL-SC v0.5 (old seq)", 15.6, "#FCA5A5", "39%"),
     ]
     rh = lh / len(speed_bars)
     for i, (lbl, val, col, note) in enumerate(speed_bars):
         cy = ly + i * rh + rh / 2
-        bw = (val / 50.0) * lw
-        parts.append(f'  <text x="{lx - 8}" y="{cy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="10.5" fill="{C_TEXT}">{_esc(lbl)}</text>')
+        bw = (val / 45.0) * lw
+        parts.append(f'  <text x="{lx - 8}" y="{cy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="10.2" fill="{C_TEXT}">{_esc(lbl)}</text>')
         parts.append(f'  <rect x="{lx}" y="{cy - 11:.1f}" width="{bw:.1f}" height="22" rx="4" fill="{col}"/>')
-        parts.append(f'  <text x="{lx + bw + 6:.1f}" y="{cy + 4:.1f}" font-family="{MONO}" font-size="10" font-weight="600" fill="{C_TEXT}">{val:.1f}  ({_esc(note)})</text>')
+        parts.append(f'  <text x="{lx + bw + 6:.1f}" y="{cy + 4:.1f}" font-family="{MONO}" font-size="9.8" font-weight="600" fill="{C_TEXT}">{val:.1f} ({_esc(note)})</text>')
 
     # Right panel: lm_norm RAM footprint
-    rx, ry, rw, rh_p = 665, 110, 220, 226
+    rx, ry, rw, rh_p = 678, 110, 212, 238
     parts.append(f'  <text x="{rx - 15}" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">lm_norm Footprint (248k vocab)</text>')
     for tick in (0, 500, 1000, 1500, 2000):
         yy = ry + rh_p - (tick / 2200.0) * rh_p
@@ -479,7 +479,7 @@ def make_speed_and_memory_chart() -> pathlib.Path:
 
     mem_bars = [
         ("FP32\n(v0.5)", 2034.2, C_CORAL, "2,034 MB"),
-        ("FP16\n(v0.7)", 1017.1, C_BLUE, "1,017 MB\n(2x)"),
+        ("FP16\n(v0.8)", 1017.1, C_BLUE, "1,017 MB\n(2x)"),
         ("JL-128\nFP16", 63.6, C_TEAL, "63.6 MB\n(32x!)"),
     ]
     mw = rw / len(mem_bars)
@@ -497,54 +497,69 @@ def make_speed_and_memory_chart() -> pathlib.Path:
 
 
 def make_layer_collapse_and_wave_chart() -> pathlib.Path:
-    """Dual-panel mechanistic chart (Step 93): Layer 34->35 Law-5 collapse + Clause-position surprisal wave."""
-    w, h = 920, 395
+    """Dual-panel mechanistic chart (Steps 93 & 96): Cross-family Final-Layer Law-5 collapse (Qwen3 + Gemma-4) + Clause-Start Wave."""
+    w, h = 920, 410
     parts: list[str] = []
     parts.append(
         f'  <text x="32" y="36" font-family="{FONT}" font-size="17" font-weight="700" fill="{C_TEXT}">'
-        'Mechanistic Diagnostics (Step 93): Layer-35 Law-5 Collapse &amp; Clause-Start Surprisal Wave</text>'
+        'Cross-Family Law-5 Collapse (Steps 93 &amp; 96) &amp; Clause-Start Surprisal Wave</text>'
     )
     parts.append(
-        f'  <text x="32" y="55" font-family="{FONT}" font-size="12" fill="{C_MUTED}">'
-        'Left: Chat-role tail mass collapses 50x in the final two layers (L=32→35). Right: Human prose peaks +0.97 nats at clause starts.</text>'
+        f'  <text x="32" y="55" font-family="{FONT}" font-size="11.5" fill="{C_MUTED}">'
+        'Left: Final-layer chat collapse hits Qwen3-4B (50x, L32→35) &amp; Gemma-4-12B (107x, L46→47). Right: +0.97-nat clause-start peak.</text>'
     )
 
-    # Left panel: Layer probe line chart
+    # Left panel: Cross-family normalized depth probe (60% -> 100% depth)
     px, py, pw, ph = 64, 96, 395, 224
-    parts.append(f'  <text x="{px}" y="82" font-family="{FONT}" font-size="12" font-weight="700" fill="{C_TEXT}">Qwen3-4B Tail Mass (&gt;5 nats %) by Layer</text>')
+    parts.append(f'  <text x="{px}" y="82" font-family="{FONT}" font-size="12" font-weight="700" fill="{C_TEXT}">Tail Mass (&gt;5 nats %) Across Final 40% of Layers</text>')
     for tick in (0, 25, 50, 75, 100):
         yy = py + ph - (tick / 100.0) * ph
         parts.append(f'  <line x1="{px}" y1="{yy:.1f}" x2="{px + pw}" y2="{yy:.1f}" stroke="{C_GRID}" stroke-width="1"/>')
         parts.append(f'  <text x="{px - 8}" y="{yy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" fill="{C_MUTED}">{tick}%</text>')
     parts.append(f'  <line x1="{px}" y1="{py + ph}" x2="{px + pw}" y2="{py + ph}" stroke="{C_AXIS}" stroke-width="1.2"/>')
 
-    layers = [12, 18, 22, 26, 28, 30, 32, 34, 35]
-    raw_tail = [99.32, 89.22, 67.45, 35.57, 14.11, 5.84, 8.58, 3.19, 16.26]
-    chat_tail = [99.16, 91.13, 76.80, 43.03, 46.63, 19.03, 13.89, 5.19, 0.28]
-
-    def _pts(vals: list[float]) -> str:
+    # Normalized depth x in [0.60, 1.00]
+    def _pts_xy(pairs: list[tuple[float, float]]) -> str:
         out = []
-        for i, v in enumerate(vals):
-            xx = px + (i / (len(vals) - 1)) * pw
-            yy = py + ph - (v / 100.0) * ph
+        for d, v in pairs:
+            xx = px + ((d - 0.60) / 0.40) * pw
+            yy = py + ph - (min(100.0, v) / 100.0) * ph
             out.append(f"{xx:.1f},{yy:.1f}")
         return " ".join(out)
 
-    # Highlight L=32..35 collapse zone
-    x32 = px + (6 / 8) * pw
-    parts.append(f'  <rect x="{x32:.1f}" y="{py}" width="{px + pw - x32:.1f}" height="{ph}" fill="#FEF2F2" opacity="0.85"/>')
-    parts.append(f'  <polyline fill="none" stroke="{C_TEAL}" stroke-width="2.6" points="{_pts(raw_tail)}"/>')
-    parts.append(f'  <polyline fill="none" stroke="{C_CORAL}" stroke-width="2.6" stroke-dasharray="6,3" points="{_pts(chat_tail)}"/>')
-    for i, lyr in enumerate(layers):
-        xx = px + (i / (len(layers) - 1)) * pw
-        y_r = py + ph - (raw_tail[i] / 100.0) * ph
-        y_c = py + ph - (chat_tail[i] / 100.0) * ph
-        parts.append(f'  <circle cx="{xx:.1f}" cy="{y_r:.1f}" r="3.5" fill="{C_TEAL}"/>')
-        parts.append(f'  <circle cx="{xx:.1f}" cy="{y_c:.1f}" r="3.5" fill="{C_CORAL}"/>')
-        parts.append(f'  <text x="{xx:.1f}" y="{py + ph + 16}" text-anchor="middle" font-family="{MONO}" font-size="9.5" fill="{C_MUTED}">L{lyr}</text>')
+    # Qwen3-4B (36 layers: L22..L35 -> d = (L+1)/36)
+    qwen_raw = [(23/36, 67.45), (27/36, 35.57), (29/36, 14.11), (31/36, 5.84), (33/36, 8.58), (35/36, 3.19), (1.0, 16.26)]
+    qwen_chat = [(23/36, 76.80), (27/36, 43.03), (29/36, 46.63), (31/36, 19.03), (33/36, 13.89), (35/36, 5.19), (1.0, 0.28)]
+    # Gemma-4-12B-it (48 layers: L30..L47 -> d = (L+1)/48)
+    gem_raw = [(31/48, 89.45), (37/48, 74.04), (41/48, 8.11), (43/48, 7.06), (45/48, 31.14), (46/48, 18.70), (47/48, 17.44), (1.0, 10.69)]
+    gem_chat = [(31/48, 20.62), (37/48, 8.22), (41/48, 4.85), (43/48, 7.49), (45/48, 8.44), (46/48, 16.94), (47/48, 18.17), (1.0, 0.17)]
 
-    parts.append(f'  <text x="{px + pw - 4:.1f}" y="{py + ph - 44:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" font-weight="700" fill="{C_TEAL}">Raw Doc L35: 16.3%</text>')
-    parts.append(f'  <text x="{px + pw - 4:.1f}" y="{py + ph - 10:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" font-weight="700" fill="{C_CORAL}">Chat L35: 0.28% (58x below Raw!)</text>')
+    # Highlight final-10% collapse zone
+    x90 = px + (0.30 / 0.40) * pw
+    parts.append(f'  <rect x="{x90:.1f}" y="{py}" width="{px + pw - x90:.1f}" height="{ph}" fill="#FEF2F2" opacity="0.85"/>')
+
+    for pts, col, dash, sw in (
+        (qwen_raw, C_TEAL, "", "2.2"),
+        (qwen_chat, C_CORAL, "6,3", "2.4"),
+        (gem_raw, C_BLUE, "", "2.2"),
+        (gem_chat, C_VIOLET, "3,2", "2.6"),
+    ):
+        da = f' stroke-dasharray="{dash}"' if dash else ""
+        parts.append(f'  <polyline fill="none" stroke="{col}" stroke-width="{sw}"{da} points="{_pts_xy(pts)}"/>')
+        for d, v in pts:
+            xx = px + ((d - 0.60) / 0.40) * pw
+            yy = py + ph - (min(100.0, v) / 100.0) * ph
+            parts.append(f'  <circle cx="{xx:.1f}" cy="{yy:.1f}" r="3.0" fill="{col}"/>')
+
+    for dp in (60, 70, 80, 90, 100):
+        xx = px + ((dp / 100.0 - 0.60) / 0.40) * pw
+        parts.append(f'  <text x="{xx:.1f}" y="{py + ph + 16}" text-anchor="middle" font-family="{MONO}" font-size="9.5" fill="{C_MUTED}">{dp}%</text>')
+    parts.append(f'  <text x="{px + pw/2:.1f}" y="{py + ph + 30}" text-anchor="middle" font-family="{FONT}" font-size="10" fill="{C_MUTED}">Normalized Model Depth (Final Layer = 100%)</text>')
+
+    parts.append(f'  <text x="{px + pw - 6:.1f}" y="{py + 18:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" font-weight="700" fill="{C_TEAL}">Qwen3 Raw L35: 16.3%</text>')
+    parts.append(f'  <text x="{px + pw - 6:.1f}" y="{py + 32:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" font-weight="700" fill="{C_BLUE}">Gemma-4 Raw L47: 10.7%</text>')
+    parts.append(f'  <text x="{px + pw - 6:.1f}" y="{py + 48:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" font-weight="700" fill="{C_CORAL}">Qwen3 Chat L35: 0.28% (50x drop)</text>')
+    parts.append(f'  <text x="{px + pw - 6:.1f}" y="{py + 62:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" font-weight="700" fill="{C_VIOLET}">Gemma-4 Chat L47: 0.17% (107x!)</text>')
 
     # Right panel: Clause-position surprisal curve
     rx, ry, rw, rh = 532, 96, 356, 224
@@ -583,8 +598,8 @@ def make_layer_collapse_and_wave_chart() -> pathlib.Path:
     # Legend at bottom
     lx = 64
     for lbl, col in series_cols:
-        parts.append(f'  <rect x="{lx}" y="366" width="12" height="12" rx="2" fill="{col}"/>')
-        parts.append(f'  <text x="{lx + 18}" y="376" font-family="{FONT}" font-size="11" fill="{C_TEXT}">{_esc(lbl)}</text>')
+        parts.append(f'  <rect x="{lx}" y="378" width="12" height="12" rx="2" fill="{col}"/>')
+        parts.append(f'  <text x="{lx + 18}" y="388" font-family="{FONT}" font-size="11" fill="{C_TEXT}">{_esc(lbl)}</text>')
         lx += len(lbl) * 6.5 + 34
 
     return _save_svg("layer_collapse_and_surprisal_wave.svg", _svg_wrap(w, h, "\n".join(parts)))

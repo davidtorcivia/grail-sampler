@@ -40,7 +40,12 @@ from .common import (
     OPENER_WORD_TO_CLASS,
     GrailSCConfig,
 )  # noqa: F401 — unified config shared with PyTorch backend
-from .mlx_grail import dequant_lm_head_norm, riemann_compose  # noqa: F401
+from .mlx_grail import (  # noqa: F401
+    _compiled_prestep_1d,
+    _compiled_prestep_batch,
+    dequant_lm_head_norm,
+    riemann_compose,
+)
 
 FUNC_WORDS = {
     "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "for", "with", "by", "from",
@@ -197,6 +202,19 @@ def make_batched_sc_stepper(lm, pos_ids: list[int], neg_ids: list[int]):
     def rollback(s: list[tuple[str, Any]], n_drop: int = 0) -> None:
         restore_mlx_cache(bcache, s, n_drop)
 
+    def refresh_neg(tail_ids: list[int]) -> mx.array:
+        """Re-anchor ONLY the negative stream to [neg_ids + tail_ids] while preserving pos KV cache intact."""
+        cp_cur = [c.extract(0) for c in bcache]
+        cn_new = make_prompt_cache(lm)
+        seq = neg_ids + list(tail_ids)
+        zn_new = lm(mx.array([seq], dtype=mx.int32), cache=cn_new)[0, -1].astype(mx.float32)
+        mx.eval(zn_new)
+        bcache[:] = merge_mlx_caches([cp_cur, cn_new])
+        return zn_new
+
+    step_both.refresh_neg = refresh_neg  # type: ignore[attr-defined]
+    step_both.bcache = bcache  # type: ignore[attr-defined]
+    step_both.lm = lm  # type: ignore[attr-defined]
     return zp_0, zn_0, step_both, snap, rollback
 
 
@@ -542,68 +560,43 @@ class GrailSCSampler:
                 s.add(int(ids[i + 2]))
         return tbl
 
-    def _sample_step(
+    def _build_sc_step_logits(
         self,
-        z_pos: mx.array,
-        z_neg: mx.array,
+        zp: mx.array,
+        zn: mx.array,
+        zpr: mx.array,
+        has_prior: bool,
+        lse_p: float,
+        lse_n: float,
+        lse_pr: float,
+        cand_ids: mx.array,
+        cand_raw_pos: mx.array,
+        p_k: mx.array,
+        ws_mass: float,
+        top1_is_ws: bool,
         state: dict[str, Any],
         q_basis: mx.array | None,
         cfg: GrailSCConfig,
-        prompt_is_latin: bool = True,
         allow_thermostat: bool = True,
         prompt_stems: set[str] | None = None,
-        z_prior: mx.array | None = None,
         copy_trigrams: dict[tuple[int, int], set[int]] | None = None,
-    ) -> tuple[int, float, float]:
-        """Return (nxt_token, natural_pos_surprisal, token_llr = log P_prior(nxt) - log P_-(nxt))."""
-        zp = mx.where(self.ban_mask, -mx.inf, z_pos) if self.ban_mask is not None else z_pos
-        zn = mx.where(self.ban_mask, -mx.inf, z_neg) if self.ban_mask is not None else z_neg
-        zpr = (mx.where(self.ban_mask, -mx.inf, z_prior) if self.ban_mask is not None else z_prior) if z_prior is not None else zp
-        if prompt_is_latin:
-            zp = mx.where(self.non_latin_mask, zp - 12.0, zp)
-            zn = mx.where(self.non_latin_mask, zn - 12.0, zn)
-            zpr = mx.where(self.non_latin_mask, zpr - 12.0, zpr) if z_prior is not None else zp
-
-        lse_p_mx = mx.logsumexp(zp)
-        lse_n_mx = mx.logsumexp(zn)
-        lse_pr_mx = mx.logsumexp(zpr) if z_prior is not None else lse_p_mx
-
-        k_ids = _top_k_idx(zp[None, :], 96)[0]
-        k_vals = zp[k_ids]
-        ord_i = mx.argsort(-k_vals)
-        cand_ids = k_ids[ord_i]
-        cand_raw_pos = k_vals[ord_i]
-        cand_pos = cand_raw_pos
-        cand_neg = zn[cand_ids]
-        cand_prior = zpr[cand_ids] if z_prior is not None else cand_raw_pos
-
-        lp_k = cand_pos - mx.logsumexp(cand_pos)
-        p_k = mx.exp(lp_k)
-        ws_mass_mx = mx.sum(mx.where(self.ws_mask[cand_ids], p_k, 0.0))
-        top1_ws_mx = self.ws_mask[cand_ids[0]]
-
-        # ONE batched Metal sync for all step-1 scalars & top-K indices/probs!
-        mx.eval(lse_p_mx, lse_n_mx, lse_pr_mx, ws_mass_mx, top1_ws_mx, cand_ids, p_k)
-        lse_p = float(lse_p_mx.item())
-        lse_n = float(lse_n_mx.item())
-        lse_pr = float(lse_pr_mx.item())
-        ws_mass = float(ws_mass_mx.item())
-        top1_is_ws = bool(top1_ws_mx.item())
-
+        cids_list: list[int] | None = None,
+        p_list_pre: list[float] | None = None,
+    ) -> mx.array:
+        """Build final sampling logits [V] (scaled by 1/eff_temp) lazily with ZERO `mx.eval` calls!"""
         # 1. Subword Continuation Guard (strictly mid-word, top-96 fast path!)
         if (not top1_is_ws) and ws_mass < 0.20:
             state["sub_clamps"] += 1
             keep_k = (cand_raw_pos >= (cand_raw_pos[0] + math.log(0.02))) & (~self.nl_mask[cand_ids])
             keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(int(cand_ids.shape[0]), dtype=mx.int32) == 0)
-            idx_nxt = mx.random.categorical(mx.where(keep_k, cand_raw_pos, -mx.inf) / 0.72)
-            nxt_mx = cand_ids[idx_nxt]
-            zp_n, zn_n = zp[nxt_mx], zn[nxt_mx]
-            zpr_n = zpr[nxt_mx] if z_prior is not None else zp_n
-            mx.eval(nxt_mx, zp_n, zn_n, zpr_n)
-            lp_nxt = float(zp_n.item()) - lse_p
-            lpr_nxt = float(zpr_n.item()) - lse_pr
-            ln_nxt = float(zn_n.item()) - lse_n
-            return int(nxt_mx.item()), -lp_nxt, lpr_nxt - ln_nxt
+            z_sub = mx.full(zp.shape, -mx.inf, dtype=mx.float32)
+            z_sub[cand_ids] = mx.where(keep_k, cand_raw_pos / 0.72, -mx.inf)
+            return z_sub
+
+        cand_pos = cand_raw_pos
+        cand_neg = zn[cand_ids]
+        cand_prior = zpr[cand_ids] if has_prior else cand_raw_pos
+        lp_k = cand_raw_pos - mx.logsumexp(cand_raw_pos)
 
         z_mod = zp
         guards_touched = False
@@ -617,8 +610,6 @@ class GrailSCSampler:
         if state["prev_alpha_hyphen"]:
             z_mod = mx.where(self.lead_sp_mask, z_mod - 6.0, z_mod)
             guards_touched = True
-
-        # Glued-word spacing guard ("Thegarageis")
         if state["prev_ends_alpha"] and ws_mass >= 0.45:
             spurious_glue = self.aj_mask & ((z_mod - lse_p) < math.log(0.025))
             z_mod = mx.where(spurious_glue, z_mod - 8.0, z_mod)
@@ -657,7 +648,6 @@ class GrailSCSampler:
             elif not stream_flat_sc:
                 eff_temp = max(0.84, eff_temp - 0.04 * cfg.surprisal_wave)
 
-        # Sentence-Start Discourse-Cliché Firewall + Stateful Anti-Antithesis Pivot Guard + Em-Dash Cooldown
         if state["sent_tok_pos"] <= 1 and not in_quotes:
             z_mod = mx.where(self.disc_mask, z_mod - 1.9, z_mod)
             guards_touched = True
@@ -697,7 +687,6 @@ class GrailSCSampler:
             cand_pos = z_mod[cand_ids]
         cand_orig = cand_pos
 
-        # Optional Branchless Split-Support Cliff-Flip on top-6 head (zero .item() sync!)
         k_cand = int(cand_ids.shape[0])
         if cfg.use_cliff_flip and not in_quotes and thermo_gain >= 0.6 and k_cand >= 6:
             p0, p1 = p_k[0], p_k[1]
@@ -721,19 +710,29 @@ class GrailSCSampler:
             d_cf = mx.where(fire, mx.concatenate([d6, mx.zeros((k_cand - 6,), dtype=mx.float32)]), 0.0)
             cand_pos = cand_pos + d_cf
 
-        # 3. Branchless JSD-Gated Surgical RLHF-Subtraction + Domain-Protected Split-Scale Anti-Echo
         tangent_deltas: list[tuple[mx.array, float, bool]] = []
-        cids_list: list[int] | None = None
         cand_emb_f32: mx.array | None = None
         ex_cand = self.ex_mask[cand_ids]
         phase_mult = (1.30 if at_clause_pivot else 0.82) if cfg.clause_phase_split else 1.0
         if not in_quotes and cfg.alpha > 0.0:
             lp_cand = cand_raw_pos - lse_p
-            lpr_cand = (cand_prior - lse_pr) if z_prior is not None else lp_cand
+            lpr_cand = (cand_prior - lse_pr) if has_prior else lp_cand
             ln_cand = cand_neg - lse_n
-            p_cand_abs = mx.exp(lp_cand)
-            pr_cand_abs = mx.exp(lpr_cand) if z_prior is not None else p_cand_abs
-            q_cand_abs = mx.exp(ln_cand)
+            fin_k = mx.isfinite(cand_raw_pos)
+            p_cand_abs = mx.where(fin_k, mx.exp(lp_cand), 0.0)
+            if cfg.probe_temp > 1.0:
+                safe_lp_k = mx.where(fin_k, lp_k, 0.0)
+                H_pos = -mx.sum(p_k * safe_lp_k)
+                t_pr = mx.where(H_pos < 0.95, cfg.probe_temp, 1.0)
+                pr_fin = mx.isfinite(lpr_cand)
+                ln_fin = mx.isfinite(ln_cand)
+                pr_s = lpr_cand / t_pr
+                ln_s = ln_cand / t_pr
+                pr_cand_abs = mx.where(pr_fin, mx.exp(pr_s - mx.logsumexp(pr_s)), 0.0)
+                q_cand_abs = mx.where(ln_fin, mx.exp(ln_s - mx.logsumexp(ln_s)), 0.0)
+            else:
+                pr_cand_abs = mx.where(mx.isfinite(lpr_cand), mx.exp(lpr_cand), 0.0) if has_prior else p_cand_abs
+                q_cand_abs = mx.where(mx.isfinite(ln_cand), mx.exp(ln_cand), 0.0)
             p_k_n = pr_cand_abs / mx.maximum(mx.sum(pr_cand_abs), 1e-12)
             q_k_n = q_cand_abs / mx.maximum(mx.sum(q_cand_abs), 1e-12)
             m_k = 0.5 * (p_k_n + q_k_n)
@@ -747,8 +746,11 @@ class GrailSCSampler:
                 (p_cand_abs >= (0.0005 * p_max))
                 & (~(ex_cand & (p_cand_abs > 0.75)))
                 & (~self.eos_mask[cand_ids])
+                & mx.isfinite(lpr_cand)
+                & mx.isfinite(ln_cand)
             )
-            raw_llr = mx.clip(lpr_cand - ln_cand, -cfg.delta_clip, cfg.delta_clip)
+            safe_llr = mx.where(active, lpr_cand - ln_cand, 0.0)
+            raw_llr = mx.clip(safe_llr, -cfg.delta_clip, cfg.delta_clip)
             d_rlhf = mx.where(active, raw_llr * jsd_gate_mx, 0.0)
             tangent_deltas.append((d_rlhf, cfg.alpha * thermo_gain * phase_mult, False))
 
@@ -771,7 +773,8 @@ class GrailSCSampler:
             rc = state["recent_content"]
             p_stems = prompt_stems if (cfg.protect_prompt_stems and prompt_stems) else set()
             if len(rc) > 4 and cfg.local_freq_lam > 0.0:
-                cids_list = cand_ids.tolist()
+                if cids_list is None:
+                    cids_list = cand_ids.tolist()
                 cnt_t = state["tok_cnt_64"]
                 cnt_s = state["stem_cnt_64"]
                 lf_vals = [0.0] * k_cand
@@ -823,7 +826,7 @@ class GrailSCSampler:
             p_stems_nom = prompt_stems or set()
             if cids_list is None:
                 cids_list = cand_ids.tolist()
-            p_list_nom = p_k.tolist()
+            p_list_nom = p_list_pre if p_list_pre is not None else p_k.tolist()
             p_max_nom = p_list_nom[0] if p_list_nom else 1.0
             nom_vals = [0.0] * k_cand
             any_nom = False
@@ -856,10 +859,52 @@ class GrailSCSampler:
                 tangent_deltas.append((mx.array(syn_vals, dtype=mx.float32), 0.65 * cfg.anti_syntax_echo, False))
 
         cand_vals = riemann_compose(cand_pos, tangent_deltas, kl_budget=cfg.kl_budget) if tangent_deltas else cand_pos
+        delta_cand = mx.where(mx.isfinite(cand_vals) & mx.isfinite(cand_orig), cand_vals - cand_orig, 0.0)
+        z_mod = z_mod.at[cand_ids].add(delta_cand)
+        if cfg.tail_floor_nats > 0.0:
+            floor_cut = mx.max(cand_vals) - cfg.tail_floor_nats
+            z_mod = mx.where(z_mod >= floor_cut, z_mod, -mx.inf)
+        return z_mod / eff_temp
 
-        # Scatter back into FULL UNCLIPPED vocabulary logits and eval (nxt, zp, zn, zpr) together!
-        z_mod = z_mod.at[cand_ids].add(cand_vals - cand_orig)
-        nxt_mx = mx.random.categorical(z_mod / eff_temp)
+    def _sample_step(
+        self,
+        z_pos: mx.array,
+        z_neg: mx.array,
+        state: dict[str, Any],
+        q_basis: mx.array | None,
+        cfg: GrailSCConfig,
+        prompt_is_latin: bool = True,
+        allow_thermostat: bool = True,
+        prompt_stems: set[str] | None = None,
+        z_prior: mx.array | None = None,
+        copy_trigrams: dict[tuple[int, int], set[int]] | None = None,
+    ) -> tuple[int, float, float]:
+        """Return (nxt_token, natural_pos_surprisal, token_llr = log P_prior(nxt) - log P_-(nxt))."""
+        zp = mx.where(self.ban_mask, -mx.inf, z_pos) if self.ban_mask is not None else z_pos
+        zn = mx.where(self.ban_mask, -mx.inf, z_neg) if self.ban_mask is not None else z_neg
+        zpr = (mx.where(self.ban_mask, -mx.inf, z_prior) if self.ban_mask is not None else z_prior) if z_prior is not None else zp
+        if prompt_is_latin:
+            zp = mx.where(self.non_latin_mask, zp - 12.0, zp)
+            zn = mx.where(self.non_latin_mask, zn - 12.0, zn)
+            zpr = mx.where(self.non_latin_mask, zpr - 12.0, zpr) if z_prior is not None else zp
+
+        lse_p_mx, cand_ids, cand_raw_pos, p_k, _, _, ws_mass_mx, top1_ws_mx = _compiled_prestep_1d(zp, self.ws_mask)
+        lse_n_mx = mx.logsumexp(zn)
+        lse_pr_mx = mx.logsumexp(zpr) if z_prior is not None else lse_p_mx
+
+        # ONE batched Metal sync for all step-1 scalars & top-K indices/probs!
+        mx.eval(lse_p_mx, lse_n_mx, lse_pr_mx, ws_mass_mx, top1_ws_mx, cand_ids, p_k)
+        lse_p = float(lse_p_mx.item())
+        lse_n = float(lse_n_mx.item())
+        lse_pr = float(lse_pr_mx.item())
+        z_logits = self._build_sc_step_logits(
+            zp, zn, zpr, z_prior is not None,
+            lse_p, lse_n, lse_pr, cand_ids, cand_raw_pos, p_k,
+            float(ws_mass_mx.item()), bool(top1_ws_mx.item()),
+            state, q_basis, cfg,
+            allow_thermostat=allow_thermostat, prompt_stems=prompt_stems, copy_trigrams=copy_trigrams,
+        )
+        nxt_mx = mx.random.categorical(z_logits)
         zp_n, zn_n = zp[nxt_mx], zn[nxt_mx]
         zpr_n = zpr[nxt_mx] if z_prior is not None else zp_n
         mx.eval(nxt_mx, zp_n, zn_n, zpr_n)
@@ -867,6 +912,67 @@ class GrailSCSampler:
         lpr_nxt = float(zpr_n.item()) - lse_pr
         ln_nxt = float(zn_n.item()) - lse_n
         return int(nxt_mx.item()), -lp_nxt, lpr_nxt - ln_nxt
+
+    def _sample_batch_sc(
+        self,
+        zp_b: mx.array,
+        zn_b: mx.array,
+        states: list[dict[str, Any]],
+        q_basis: mx.array | None,
+        cfg: GrailSCConfig,
+        prompt_is_latin: bool = True,
+        allow_thermostat: bool = True,
+        prompt_stems: set[str] | None = None,
+        copy_trigrams: dict[tuple[int, int], set[int]] | None = None,
+        skip_mask: list[bool] | None = None,
+    ) -> tuple[list[int], list[float], list[float]]:
+        """2-eval batch-vectorized sampling across K parallel dual-stream trajectories (replaces 2*K Metal syncs with 2!)."""
+        K = len(states)
+        zp = mx.where(self.ban_mask[None, :], -mx.inf, zp_b) if self.ban_mask is not None else zp_b
+        zn = mx.where(self.ban_mask[None, :], -mx.inf, zn_b) if self.ban_mask is not None else zn_b
+        if prompt_is_latin:
+            zp = mx.where(self.non_latin_mask[None, :], zp - 12.0, zp)
+            zn = mx.where(self.non_latin_mask[None, :], zn - 12.0, zn)
+
+        lse_p_b, cand_ids_b, cand_raw_b, p_k_b, _, _, ws_mass_b, top1_ws_b = _compiled_prestep_batch(zp, self.ws_mask)
+        lse_n_b = mx.logsumexp(zn, axis=-1)
+        # SYNC #1 (ONE single eval for all K particles!)
+        mx.eval(lse_p_b, lse_n_b, ws_mass_b, top1_ws_b, cand_ids_b, p_k_b)
+
+        lse_p_l = lse_p_b.tolist()
+        lse_n_l = lse_n_b.tolist()
+        ws_l = ws_mass_b.tolist()
+        t1_l = top1_ws_b.tolist()
+        cids_all = cand_ids_b.tolist()
+        pk_all = p_k_b.tolist()
+
+        z_out_list = [
+            zp[i]
+            if (skip_mask is not None and skip_mask[i])
+            else self._build_sc_step_logits(
+                zp[i], zn[i], zp[i], False,
+                float(lse_p_l[i]), float(lse_n_l[i]), float(lse_p_l[i]),
+                cand_ids_b[i], cand_raw_b[i], p_k_b[i],
+                float(ws_l[i]), bool(t1_l[i]),
+                states[i], q_basis, cfg,
+                allow_thermostat=allow_thermostat, prompt_stems=prompt_stems, copy_trigrams=copy_trigrams,
+                cids_list=cids_all[i], p_list_pre=pk_all[i],
+            )
+            for i in range(K)
+        ]
+        z_stack = mx.stack(z_out_list, axis=0)
+        nxt_b = mx.random.categorical(z_stack)
+        zp_n = mx.take_along_axis(zp, nxt_b[:, None], axis=-1)[:, 0]
+        zn_n = mx.take_along_axis(zn, nxt_b[:, None], axis=-1)[:, 0]
+        # SYNC #2 (ONE single eval for all K sampled tokens!)
+        mx.eval(nxt_b, zp_n, zn_n)
+
+        nxts = [int(x) for x in nxt_b.tolist()]
+        zpn_l = zp_n.tolist()
+        znn_l = zn_n.tolist()
+        surps = [float(lse_p_l[i] - zpn_l[i]) for i in range(K)]
+        llrs = [float((zpn_l[i] - lse_p_l[i]) - (znn_l[i] - lse_n_l[i])) for i in range(K)]
+        return nxts, surps, llrs
 
     def _update_state(self, state: dict[str, Any], nxt: int, surp: float, llr: float) -> str:
         piece = self.piece_by_tid[nxt] if 0 <= nxt < self.vocab_size else self.tok.decode([nxt])
@@ -1053,7 +1159,131 @@ class GrailSCSampler:
         state = self._new_state()
         prior_para_vecs: list[np.ndarray] = []
 
+        def _score_fork_branch(btoks: list[int], bsurps: list[float], bllrs: list[float], is_s1: bool) -> tuple[float, np.ndarray | None]:
+            btxt = self.tok.decode(btoks, skip_special_tokens=True).strip()
+            s_mean = float(np.mean(bsurps)) if bsurps else 0.0
+            llr_mean = float(np.mean(bllrs)) if bllrs else 0.0
+            r5 = float(np.mean([s > 5.0 for s in bsurps])) if bsurps else 0.0
+
+            bvec_np = None
+            if self.lm_norm is not None:
+                c_ids = [t for t in btoks if 0 <= t < self.vocab_size and t not in self.exempt_set]
+                if c_ids:
+                    u_b = mx.mean(self.lm_norm[mx.array(c_ids, dtype=mx.int32)].astype(mx.float32), axis=0)
+                    u_b = u_b / (mx.sqrt(mx.sum(u_b * u_b)) + 1e-8)
+                    mx.eval(u_b)
+                    bvec_np = np.array(u_b.tolist(), dtype=np.float32)
+
+            sc = 2.4 * llr_mean - abs(s_mean - 2.65) * 0.9 - abs(r5 - 0.155) * 4.5
+            if s_mean > cfg.max_fork_surp:
+                sc -= 3.2 * (s_mean - cfg.max_fork_surp)
+            if s_mean < 1.80:
+                sc -= 2.5 * (1.80 - s_mean)
+            if r5 < 0.08:
+                sc -= 2.5
+            if BAD_OPENER_RE.search(btxt):
+                sc -= 4.5
+            if cfg.anti_antithesis > 0.0 and ANTITHESIS_RE.search(btxt):
+                sc -= 3.5 * cfg.anti_antithesis
+            if len(btxt) < 20:
+                sc -= 4.0
+            if (not cfg.allow_poetry) and ("\n" in btxt):
+                sc -= 6.0
+            if is_s1 and title_lo and btxt.lower().startswith(title_lo[:18]):
+                sc -= 4.5
+            if re.match(r"^(?:#|\*|-|\d+\.)", btxt):
+                sc -= 5.0
+            if bvec_np is not None:
+                t_basis = topic_basis if topic_basis is not None else q_basis
+                if is_s1 and t_basis is not None:
+                    u_mx = mx.array(bvec_np)
+                    proj = t_basis @ (t_basis.T @ u_mx)
+                    topical = float(mx.sqrt(mx.sum(proj * proj) + 1e-8).item())
+                    sc += 1.6 * min(0.55, topical)
+                    if topical < 0.22:
+                        sc -= 3.5
+                if prior_para_vecs:
+                    max_sim = max(float(np.dot(bvec_np, pv)) for pv in prior_para_vecs)
+                    if max_sim > 0.54:
+                        sc -= 2.8 * (max_sim - 0.54)
+            return sc, bvec_np
+
         def _llr_fork(zp_0: mx.array, zn_0: mx.array, zpr_0: mx.array | None, base_st: dict[str, Any], k_b: int, f_toks: int, f_seed: int, is_s1: bool):
+            # FAST PATH: Batched B=2*k_b rollout (4x fewer forward passes + ZERO replay pass!)
+            fork_lm = getattr(step_both, "lm", None) if step_both is not None else None
+            fork_bc = getattr(step_both, "bcache", None) if step_both is not None else None
+            if fork_lm is not None and fork_bc is not None and step_prior is None and k_b >= 2:
+                mx.random.seed(f_seed)
+                # Expand B=2 [pos, neg] -> B=2*k_b [pos x k_b, neg x k_b] in-place via GPU filter()
+                exp_idx = mx.array([0] * k_b + [1] * k_b, dtype=mx.int32)
+                for c in fork_bc:
+                    c.filter(exp_idx)
+                zp_b = mx.broadcast_to(zp_0[None, :], (k_b, zp_0.shape[0]))
+                zn_b = mx.broadcast_to(zn_0[None, :], (k_b, zn_0.shape[0]))
+                mx.eval(zp_b, zn_b)
+
+                sts = [self._clone_state(base_st) for _ in range(k_b)]
+                btoks_all: list[list[int]] = [[] for _ in range(k_b)]
+                bsurps_all: list[list[float]] = [[] for _ in range(k_b)]
+                bllrs_all: list[list[float]] = [[] for _ in range(k_b)]
+                done_b = [False] * k_b
+                eos_fallback = next(iter(self.eos_ids)) if self.eos_ids else 0
+                steps_fed = 0
+
+                for _ in range(f_toks):
+                    nxts, surps, llrs = self._sample_batch_sc(
+                        zp_b, zn_b, sts, q_basis, cfg,
+                        prompt_is_latin=prompt_is_latin, allow_thermostat=False,
+                        prompt_stems=prompt_stems, copy_trigrams=copy_trigrams,
+                        skip_mask=done_b,
+                    )
+                    feed_ids = [eos_fallback] * k_b
+                    any_alive = False
+                    for bi in range(k_b):
+                        if done_b[bi]:
+                            continue
+                        if nxts[bi] in self.eos_ids:
+                            done_b[bi] = True
+                            continue
+                        any_alive = True
+                        btoks_all[bi].append(nxts[bi])
+                        bsurps_all[bi].append(surps[bi])
+                        bllrs_all[bi].append(llrs[bi])
+                        feed_ids[bi] = nxts[bi]
+                    if not any_alive:
+                        break
+                    t_in = mx.array([[tid] for tid in (feed_ids + feed_ids)], dtype=mx.int32)
+                    z_all = fork_lm(t_in, cache=fork_bc)[:, -1, :].astype(mx.float32)
+                    zp_b, zn_b = z_all[:k_b], z_all[k_b:]
+                    mx.async_eval(zp_b, zn_b)
+                    steps_fed += 1
+                    for bi in range(k_b):
+                        if not done_b[bi]:
+                            self._update_state(sts[bi], nxts[bi], surps[bi], llrs[bi])
+
+                # Only consider branches with exact KV-cache parity (never fed eos_fallback)
+                clean_indices = [bi for bi in range(k_b) if len(btoks_all[bi]) == steps_fed]
+                cand_indices = clean_indices if clean_indices else list(range(k_b))
+                best_i = cand_indices[0]
+                best_sc = -1e9
+                best_vec = None
+                for bi in cand_indices:
+                    sc, vec = _score_fork_branch(btoks_all[bi], bsurps_all[bi], bllrs_all[bi], is_s1)
+                    if sc > best_sc:
+                        best_sc = sc
+                        best_i = bi
+                        best_vec = vec
+
+                # Collapse B=2*k_b -> B=2 keeping ONLY the winning branch in-place (ZERO replay!)
+                win_idx = mx.array([best_i, best_i + k_b], dtype=mx.int32)
+                for c in fork_bc:
+                    c.filter(win_idx)
+                zp_out, zn_out = zp_b[best_i], zn_b[best_i]
+                mx.eval(zp_out, zn_out)
+                if best_vec is not None:
+                    prior_para_vecs.append(best_vec)
+                return btoks_all[best_i], bsurps_all[best_i], bllrs_all[best_i], sts[best_i], zp_out, zn_out, None
+
             snap = snap_both()
             best_sc = -1e9
             best_pack = None
@@ -1081,53 +1311,7 @@ class GrailSCSampler:
                     zc_pr = step_prior(t_arr) if step_prior is not None else None
 
                 rollback_both(snap, len(btoks))
-                btxt = self.tok.decode(btoks, skip_special_tokens=True).strip()
-                s_mean = float(np.mean(bsurps)) if bsurps else 0.0
-                llr_mean = float(np.mean(bllrs)) if bllrs else 0.0
-                r5 = float(np.mean([s > 5.0 for s in bsurps])) if bsurps else 0.0
-
-                bvec_np = None
-                if self.lm_norm is not None:
-                    c_ids = [t for t in btoks if 0 <= t < self.vocab_size and t not in self.exempt_set]
-                    if c_ids:
-                        u_b = mx.mean(self.lm_norm[mx.array(c_ids, dtype=mx.int32)].astype(mx.float32), axis=0)
-                        u_b = u_b / (mx.sqrt(mx.sum(u_b * u_b)) + 1e-8)
-                        mx.eval(u_b)
-                        bvec_np = np.array(u_b.tolist(), dtype=np.float32)
-
-                sc = 2.4 * llr_mean - abs(s_mean - 2.65) * 0.9 - abs(r5 - 0.155) * 4.5
-                if s_mean > cfg.max_fork_surp:
-                    sc -= 3.2 * (s_mean - cfg.max_fork_surp)
-                if s_mean < 1.80:
-                    sc -= 2.5 * (1.80 - s_mean)
-                if r5 < 0.08:
-                    sc -= 2.5
-                if BAD_OPENER_RE.search(btxt):
-                    sc -= 4.5
-                if cfg.anti_antithesis > 0.0 and ANTITHESIS_RE.search(btxt):
-                    sc -= 3.5 * cfg.anti_antithesis
-                if len(btxt) < 20:
-                    sc -= 4.0
-                if (not cfg.allow_poetry) and ("\n" in btxt):
-                    sc -= 6.0
-                if is_s1 and title_lo and btxt.lower().startswith(title_lo[:18]):
-                    sc -= 4.5
-                if re.match(r"^(?:#|\*|-|\d+\.)", btxt):
-                    sc -= 5.0
-                if bvec_np is not None:
-                    t_basis = topic_basis if topic_basis is not None else q_basis
-                    if is_s1 and t_basis is not None:
-                        u_mx = mx.array(bvec_np)
-                        proj = t_basis @ (t_basis.T @ u_mx)
-                        topical = float(mx.sqrt(mx.sum(proj * proj) + 1e-8).item())
-                        sc += 1.6 * min(0.55, topical)
-                        if topical < 0.22:
-                            sc -= 3.5
-                    if prior_para_vecs:
-                        max_sim = max(float(np.dot(bvec_np, pv)) for pv in prior_para_vecs)
-                        if max_sim > 0.54:
-                            sc -= 2.8 * (max_sim - 0.54)
-
+                sc, bvec_np = _score_fork_branch(btoks, bsurps, bllrs, is_s1)
                 if sc > best_sc:
                     best_sc = sc
                     best_pack = (btoks, bsurps, bllrs, st, bvec_np)
@@ -1167,17 +1351,29 @@ class GrailSCSampler:
             out.append(nxt)
             surprisals.append(surp)
             llrs.append(llr)
-            piece = self._update_state(state, nxt, surp, llr)
-            recent_tail = (recent_tail + piece)[-12:]
 
+            # Async GPU prefetch overlapped with CPU state update!
             t_arr = mx.array([[nxt]], dtype=mx.int32)
             zp, zn = _adv(t_arr)
             if step_prior is not None:
                 zpr = step_prior(t_arr)
+                mx.async_eval(zp, zn, zpr)
+            else:
+                mx.async_eval(zp, zn)
+
+            piece = self._update_state(state, nxt, surp, llr)
+            recent_tail = (recent_tail + piece)[-12:]
+            para_break = "\n\n" in recent_tail
+            if para_break:
+                recent_tail = ""
+
+            # Paragraph-level negative-stream anchor refresh (prevents LLR dilution on long essays)
+            refresh_neg_fn = getattr(step_both, "refresh_neg", None) if step_both is not None else None
+            if para_break and cfg.neg_refresh_window > 0 and refresh_neg_fn is not None and len(out) > cfg.neg_refresh_window + 32:
+                zn = refresh_neg_fn(out[-cfg.neg_refresh_window:])
 
             # Rescue-only P-Fork when recent window slips flat, negative-LLR, OR confabulated (s > 3.35)!
-            if cfg.use_llr_fork and "\n\n" in recent_tail and len(out) + 45 < max_new and p_forks < cfg.max_p_forks:
-                recent_tail = ""
+            if para_break and cfg.use_llr_fork and len(out) + 45 < max_new and p_forks < cfg.max_p_forks:
                 lw = state["llr_win"][-48:]
                 sw = state["surp_win"][-48:]
                 r5_w = sum(1 for x in sw if x > 5.0) / len(sw) if sw else 0.15

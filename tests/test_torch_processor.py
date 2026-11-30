@@ -505,6 +505,61 @@ def test_v07_syntax_echo_surprisal_wave_proj_dim_and_psd() -> None:
     assert m_smooth["low_high_ratio"] > m_alt["low_high_ratio"] * 10.0
 
 
+def test_v08_tail_floor_and_probe_temp() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+
+    # 1. tail_floor_nats=9.5 preserves 5-9 nat Goldilocks tokens while masking >9.5 nat glitches to -inf
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False,
+            tail_floor_nats=9.5,
+        ),
+    )
+    z = torch.full((V,), -12.0)  # 16 nats below top-1 -> masked
+    z[15] = 4.0                  # top-1 (" apple")
+    z[16] = -2.5                 # 6.5 nats below top-1 -> MUST stay finite!
+    z[25] = -4.5                 # 8.5 nats below top-1 -> MUST stay finite!
+    z[32] = -6.0                 # 10.0 nats below top-1 -> MUST be masked to -inf!
+    out = proc._transform_1d(z)
+    assert not bool(torch.any(torch.isnan(out)).item())
+    assert math.isfinite(float(out[15].item()))
+    assert math.isfinite(float(out[16].item()))
+    assert math.isfinite(float(out[25].item()))
+    assert math.isinf(float(out[32].item())) and float(out[32].item()) < 0
+
+    # 2. probe_temp=1.25 equalizes JSD sensitivity in low-entropy peaks (H < 0.95) and stays -inf safe
+    sc_base = GrailSCLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailSCConfig(alpha=0.80, jsd_tau=0.20, probe_temp=1.0, tail_floor_nats=9.5),
+    )
+    sc_eq = GrailSCLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailSCConfig(alpha=0.80, jsd_tau=0.20, probe_temp=1.25, tail_floor_nats=9.5),
+    )
+    zp = torch.full((V,), -12.0)
+    zn = torch.full((V,), -12.0)
+    zp[15] = 5.0   # sharp peak (H << 0.95)
+    zn[15] = 5.0
+    zp[16] = 2.0   # richer secondary option favored in pos vs neg
+    zn[16] = -2.0
+    zp[2] = float("-inf")
+    zn[2] = float("-inf")
+    out_b, g_b = sc_base.step_logits(zp, zn)
+    out_e, g_e = sc_eq.step_logits(zp, zn)
+    assert not bool(torch.any(torch.isnan(out_e)).item())
+    assert math.isinf(float(out_e[2].item())) and float(out_e[2].item()) < 0
+    assert g_e > g_b  # Temperature-equalized JSD gate wakes up faster in sharp RLHF peaks
+
+    # 3. v0.8.0 preset checks
+    g_gold = GrailConfig.goldilocks()
+    assert g_gold.tail_floor_nats == 9.5 and g_gold.anti_syntax_echo == 0.6
+    sc_st = GrailSCConfig.stock_technical()
+    assert sc_st.tail_floor_nats == 9.5 and sc_st.probe_temp == 1.25 and sc_st.neg_refresh_window == 96
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -541,6 +596,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_v07_syntax_echo_surprisal_wave_proj_dim_and_psd(self) -> None:
         test_v07_syntax_echo_surprisal_wave_proj_dim_and_psd()
+
+    def test_v08_tail_floor_and_probe_temp(self) -> None:
+        test_v08_tail_floor_and_probe_temp()
 
 
 if __name__ == "__main__":

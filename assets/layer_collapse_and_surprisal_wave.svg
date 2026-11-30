@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="395" viewBox="0 0 920 395" role="img">
-  <rect x="0.5" y="0.5" width="919" height="394" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
-  <text x="32" y="36" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#0F172A">Mechanistic Diagnostics (Step 93): Layer-35 Law-5 Collapse &amp; Clause-Start Surprisal Wave</text>
-  <text x="32" y="55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#475569">Left: Chat-role tail mass collapses 50x in the final two layers (L=32→35). Right: Human prose peaks +0.97 nats at clause starts.</text>
-  <text x="64" y="82" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0F172A">Qwen3-4B Tail Mass (&gt;5 nats %) by Layer</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="410" viewBox="0 0 920 410" role="img">
+  <rect x="0.5" y="0.5" width="919" height="409" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="32" y="36" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#0F172A">Cross-Family Law-5 Collapse (Steps 93 &amp; 96) &amp; Clause-Start Surprisal Wave</text>
+  <text x="32" y="55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Left: Final-layer chat collapse hits Qwen3-4B (50x, L32→35) &amp; Gemma-4-12B (107x, L46→47). Right: +0.97-nat clause-start peak.</text>
+  <text x="64" y="82" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0F172A">Tail Mass (&gt;5 nats %) Across Final 40% of Layers</text>
   <line x1="64" y1="320.0" x2="459" y2="320.0" stroke="#F1F5F9" stroke-width="1"/>
   <text x="56" y="324.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">0%</text>
   <line x1="64" y1="264.0" x2="459" y2="264.0" stroke="#F1F5F9" stroke-width="1"/>
@@ -15,37 +15,50 @@
   <text x="56" y="100.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">100%</text>
   <line x1="64" y1="320" x2="459" y2="320" stroke="#94A3B8" stroke-width="1.2"/>
   <rect x="360.2" y="96" width="98.8" height="224" fill="#FEF2F2" opacity="0.85"/>
-  <polyline fill="none" stroke="#0D9488" stroke-width="2.6" points="64.0,97.5 113.4,120.1 162.8,168.9 212.1,240.3 261.5,288.4 310.9,306.9 360.2,300.8 409.6,312.9 459.0,283.6"/>
-  <polyline fill="none" stroke="#DC2626" stroke-width="2.6" stroke-dasharray="6,3" points="64.0,97.9 113.4,115.9 162.8,148.0 212.1,223.6 261.5,215.5 310.9,277.4 360.2,288.9 409.6,308.4 459.0,319.4"/>
-  <circle cx="64.0" cy="97.5" r="3.5" fill="#0D9488"/>
-  <circle cx="64.0" cy="97.9" r="3.5" fill="#DC2626"/>
-  <text x="64.0" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L12</text>
-  <circle cx="113.4" cy="120.1" r="3.5" fill="#0D9488"/>
-  <circle cx="113.4" cy="115.9" r="3.5" fill="#DC2626"/>
-  <text x="113.4" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L18</text>
-  <circle cx="162.8" cy="168.9" r="3.5" fill="#0D9488"/>
-  <circle cx="162.8" cy="148.0" r="3.5" fill="#DC2626"/>
-  <text x="162.8" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L22</text>
-  <circle cx="212.1" cy="240.3" r="3.5" fill="#0D9488"/>
-  <circle cx="212.1" cy="223.6" r="3.5" fill="#DC2626"/>
-  <text x="212.1" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L26</text>
-  <circle cx="261.5" cy="288.4" r="3.5" fill="#0D9488"/>
-  <circle cx="261.5" cy="215.5" r="3.5" fill="#DC2626"/>
-  <text x="261.5" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L28</text>
-  <circle cx="310.9" cy="306.9" r="3.5" fill="#0D9488"/>
-  <circle cx="310.9" cy="277.4" r="3.5" fill="#DC2626"/>
-  <text x="310.9" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L30</text>
-  <circle cx="360.2" cy="300.8" r="3.5" fill="#0D9488"/>
-  <circle cx="360.2" cy="288.9" r="3.5" fill="#DC2626"/>
-  <text x="360.2" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L32</text>
-  <circle cx="409.6" cy="312.9" r="3.5" fill="#0D9488"/>
-  <circle cx="409.6" cy="308.4" r="3.5" fill="#DC2626"/>
-  <text x="409.6" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L34</text>
-  <circle cx="459.0" cy="283.6" r="3.5" fill="#0D9488"/>
-  <circle cx="459.0" cy="319.4" r="3.5" fill="#DC2626"/>
-  <text x="459.0" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">L35</text>
-  <text x="455.0" y="276.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" fill="#0D9488">Raw Doc L35: 16.3%</text>
-  <text x="455.0" y="310.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" fill="#DC2626">Chat L35: 0.28% (58x below Raw!)</text>
+  <polyline fill="none" stroke="#0D9488" stroke-width="2.2" points="102.4,168.9 212.1,240.3 267.0,288.4 321.8,306.9 376.7,300.8 431.6,312.9 459.0,283.6"/>
+  <circle cx="102.4" cy="168.9" r="3.0" fill="#0D9488"/>
+  <circle cx="212.1" cy="240.3" r="3.0" fill="#0D9488"/>
+  <circle cx="267.0" cy="288.4" r="3.0" fill="#0D9488"/>
+  <circle cx="321.8" cy="306.9" r="3.0" fill="#0D9488"/>
+  <circle cx="376.7" cy="300.8" r="3.0" fill="#0D9488"/>
+  <circle cx="431.6" cy="312.9" r="3.0" fill="#0D9488"/>
+  <circle cx="459.0" cy="283.6" r="3.0" fill="#0D9488"/>
+  <polyline fill="none" stroke="#DC2626" stroke-width="2.4" stroke-dasharray="6,3" points="102.4,148.0 212.1,223.6 267.0,215.5 321.8,277.4 376.7,288.9 431.6,308.4 459.0,319.4"/>
+  <circle cx="102.4" cy="148.0" r="3.0" fill="#DC2626"/>
+  <circle cx="212.1" cy="223.6" r="3.0" fill="#DC2626"/>
+  <circle cx="267.0" cy="215.5" r="3.0" fill="#DC2626"/>
+  <circle cx="321.8" cy="277.4" r="3.0" fill="#DC2626"/>
+  <circle cx="376.7" cy="288.9" r="3.0" fill="#DC2626"/>
+  <circle cx="431.6" cy="308.4" r="3.0" fill="#DC2626"/>
+  <circle cx="459.0" cy="319.4" r="3.0" fill="#DC2626"/>
+  <polyline fill="none" stroke="#2563EB" stroke-width="2.2" points="109.3,119.6 232.7,154.2 315.0,301.8 356.1,304.2 397.3,250.2 417.9,278.1 438.4,280.9 459.0,296.1"/>
+  <circle cx="109.3" cy="119.6" r="3.0" fill="#2563EB"/>
+  <circle cx="232.7" cy="154.2" r="3.0" fill="#2563EB"/>
+  <circle cx="315.0" cy="301.8" r="3.0" fill="#2563EB"/>
+  <circle cx="356.1" cy="304.2" r="3.0" fill="#2563EB"/>
+  <circle cx="397.3" cy="250.2" r="3.0" fill="#2563EB"/>
+  <circle cx="417.9" cy="278.1" r="3.0" fill="#2563EB"/>
+  <circle cx="438.4" cy="280.9" r="3.0" fill="#2563EB"/>
+  <circle cx="459.0" cy="296.1" r="3.0" fill="#2563EB"/>
+  <polyline fill="none" stroke="#7C3AED" stroke-width="2.6" stroke-dasharray="3,2" points="109.3,273.8 232.7,301.6 315.0,309.1 356.1,303.2 397.3,301.1 417.9,282.1 438.4,279.3 459.0,319.6"/>
+  <circle cx="109.3" cy="273.8" r="3.0" fill="#7C3AED"/>
+  <circle cx="232.7" cy="301.6" r="3.0" fill="#7C3AED"/>
+  <circle cx="315.0" cy="309.1" r="3.0" fill="#7C3AED"/>
+  <circle cx="356.1" cy="303.2" r="3.0" fill="#7C3AED"/>
+  <circle cx="397.3" cy="301.1" r="3.0" fill="#7C3AED"/>
+  <circle cx="417.9" cy="282.1" r="3.0" fill="#7C3AED"/>
+  <circle cx="438.4" cy="279.3" r="3.0" fill="#7C3AED"/>
+  <circle cx="459.0" cy="319.6" r="3.0" fill="#7C3AED"/>
+  <text x="64.0" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">60%</text>
+  <text x="162.7" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">70%</text>
+  <text x="261.5" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">80%</text>
+  <text x="360.3" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">90%</text>
+  <text x="459.0" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">100%</text>
+  <text x="261.5" y="350" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">Normalized Model Depth (Final Layer = 100%)</text>
+  <text x="453.0" y="114.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#0D9488">Qwen3 Raw L35: 16.3%</text>
+  <text x="453.0" y="128.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#2563EB">Gemma-4 Raw L47: 10.7%</text>
+  <text x="453.0" y="144.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#DC2626">Qwen3 Chat L35: 0.28% (50x drop)</text>
+  <text x="453.0" y="158.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#7C3AED">Gemma-4 Chat L47: 0.17% (107x!)</text>
   <text x="532" y="82" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0F172A">Mean Surprisal (nats) by Clause Position</text>
   <line x1="532" y1="320.0" x2="888" y2="320.0" stroke="#F1F5F9" stroke-width="1"/>
   <text x="524" y="324.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">0.0</text>
@@ -88,12 +101,12 @@
   <text x="863.2" y="138.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.5" font-weight="600" fill="#0F172A">3.58</text>
   <text x="828.7" y="335" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">Late Clause</text>
   <text x="828.7" y="347" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">(tok 9+)</text>
-  <rect x="64" y="366" width="12" height="12" rx="2" fill="#0D9488"/>
-  <text x="82" y="376" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Human (pre-2020)</text>
-  <rect x="202.0" y="366" width="12" height="12" rx="2" fill="#DC2626"/>
-  <text x="220.0" y="376" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">std_minp</text>
-  <rect x="288.0" y="366" width="12" height="12" rx="2" fill="#2563EB"/>
-  <text x="306.0" y="376" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">GRAIL-SC (stock)</text>
-  <rect x="426.0" y="366" width="12" height="12" rx="2" fill="#7C3AED"/>
-  <text x="444.0" y="376" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Artaud + GRAIL</text>
+  <rect x="64" y="378" width="12" height="12" rx="2" fill="#0D9488"/>
+  <text x="82" y="388" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Human (pre-2020)</text>
+  <rect x="202.0" y="378" width="12" height="12" rx="2" fill="#DC2626"/>
+  <text x="220.0" y="388" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">std_minp</text>
+  <rect x="288.0" y="378" width="12" height="12" rx="2" fill="#2563EB"/>
+  <text x="306.0" y="388" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">GRAIL-SC (stock)</text>
+  <rect x="426.0" y="378" width="12" height="12" rx="2" fill="#7C3AED"/>
+  <text x="444.0" y="388" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Artaud + GRAIL</text>
 </svg>

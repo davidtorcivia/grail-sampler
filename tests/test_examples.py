@@ -85,7 +85,8 @@ class TestEngineIntegrations(unittest.TestCase):
         out1 = v0([1, 2], [], logits)
         out2 = v0([1, 2], [3], logits)
         self.assertEqual(out1.shape, logits.shape)
-        self.assertTrue(torch.all(torch.isfinite(out2)))
+        self.assertFalse(bool(torch.any(torch.isnan(out2)).item()))
+        self.assertTrue(bool(torch.isfinite(out2[6]).item()))
         self.assertEqual(v0._seen_generated, 1)
 
         # V1 batch adapter (verifies live output_ids ingestion across steps)

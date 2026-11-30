@@ -87,6 +87,48 @@ def _top_k_idx(logits_2d: mx.array, k: int) -> mx.array:
     return mx.argpartition(-logits_2d, kth=k - 1, axis=-1)[:, :k]
 
 
+@mx.compile
+def _compiled_prestep_1d(z: mx.array, ws_mask: mx.array):
+    """Fused Metal kernel for lse, top-96 sorted candidates, probs, H, V, ws_mass, and top1_ws."""
+    lse_base = mx.logsumexp(z)
+    k = min(96, int(z.shape[0]))
+    k_ids = mx.argpartition(-z, kth=k - 1)[:k]
+    k_vals = z[k_ids]
+    ord_i = mx.argsort(-k_vals)
+    cand_ids = k_ids[ord_i]
+    cand_vals = k_vals[ord_i]
+    fin_k = mx.isfinite(cand_vals)
+    lp_k = cand_vals - mx.logsumexp(cand_vals)
+    p_k = mx.where(fin_k, mx.exp(lp_k), 0.0)
+    safe_lp = mx.where(fin_k, lp_k, 0.0)
+    H = -mx.sum(p_k * safe_lp)
+    V = mx.sum(p_k * ((-safe_lp - H) ** 2))
+    ws_mass = mx.sum(mx.where(ws_mask[cand_ids], p_k, 0.0))
+    top1_ws = ws_mask[cand_ids[0]]
+    return lse_base, cand_ids, cand_vals, p_k, H, V, ws_mass, top1_ws
+
+
+@mx.compile
+def _compiled_prestep_batch(z_b: mx.array, ws_mask: mx.array):
+    """Fused batched [B, V] Metal kernel returning all step-1 stats for B particles in ONE GPU pass."""
+    lse_b = mx.logsumexp(z_b, axis=-1)
+    k = min(96, int(z_b.shape[-1]))
+    k_ids = mx.argpartition(-z_b, kth=k - 1, axis=-1)[:, :k]
+    k_vals = mx.take_along_axis(z_b, k_ids, axis=-1)
+    ord_i = mx.argsort(-k_vals, axis=-1)
+    cand_ids = mx.take_along_axis(k_ids, ord_i, axis=-1)
+    cand_vals = mx.take_along_axis(k_vals, ord_i, axis=-1)
+    fin_k = mx.isfinite(cand_vals)
+    lp_k = cand_vals - mx.logsumexp(cand_vals, axis=-1, keepdims=True)
+    p_k = mx.where(fin_k, mx.exp(lp_k), 0.0)
+    safe_lp = mx.where(fin_k, lp_k, 0.0)
+    H = -mx.sum(p_k * safe_lp, axis=-1)
+    V = mx.sum(p_k * ((-safe_lp - H[:, None]) ** 2), axis=-1)
+    ws_mass = mx.sum(mx.where(ws_mask[cand_ids], p_k, 0.0), axis=-1)
+    top1_ws = ws_mask[cand_ids[:, 0]]
+    return lse_b, cand_ids, cand_vals, p_k, H, V, ws_mass, top1_ws
+
+
 def _fisher_cov(p: mx.array, u: mx.array, v: mx.array) -> mx.array:
     eu = mx.sum(p * u)
     ev = mx.sum(p * v)
@@ -460,62 +502,36 @@ class GrailSampler:
             "just_comma_pivot": False,
         }
 
-    def _sample_step(
+    def _build_word_boundary_logits(
         self,
-        z: mx.array,
+        z_mod: mx.array,
+        lse_base: float,
+        cand_ids: mx.array,
+        cand_vals: mx.array,
+        p_k: mx.array,
+        H: float,
+        V: float,
+        ws_mass: float,
+        top1_is_ws: bool,
         state: dict[str, Any],
         q_basis: mx.array | None,
         cfg: GrailConfig,
         rng: np.random.Generator,
-        prompt_is_latin: bool = True,
         allow_thermostat: bool = True,
         prompt_stems: set[str] | None = None,
-        copy_trigrams: dict[tuple[int, int], set[int]] | None = None,
-    ) -> tuple[int, float]:
-        lse_base_mx = mx.logsumexp(z)
-        z_mod = mx.where(self.ban_mask, -mx.inf, z) if self.ban_mask is not None else z
-        if prompt_is_latin:
-            z_mod = mx.where(self.non_latin_mask, z_mod - 12.0, z_mod)
-        if copy_trigrams and len(state["last_two_ids"]) == 2:
-            banned_next = copy_trigrams.get(state["last_two_ids"])
-            if banned_next:
-                b_ids = [t for t in banned_next if 0 <= t < self.vocab_size and t not in self.exempt_set]
-                if b_ids:
-                    z_mod = z_mod.at[mx.array(b_ids, dtype=mx.int32)].add(-14.0)
-
-        k_ids = _top_k_idx(z_mod[None, :], 96)[0]
-        k_vals = z_mod[k_ids]
-        ord_i = mx.argsort(-k_vals)
-        cand_ids = k_ids[ord_i]
-        cand_vals = k_vals[ord_i]
-
-        lp_k = cand_vals - mx.logsumexp(cand_vals)
-        p_k = mx.exp(lp_k)
-        H_mx = -mx.sum(p_k * lp_k)
-        V_mx = mx.sum(p_k * ((-lp_k - H_mx) ** 2))
-        ws_mass_mx = mx.sum(mx.where(self.ws_mask[cand_ids], p_k, 0.0))
-        top1_ws_mx = self.ws_mask[cand_ids[0]]
-
-        # ONE batched Metal eval for all step-1 scalars + top-K indices/probs (eliminates 6 separate GPU stalls)
-        mx.eval(lse_base_mx, H_mx, V_mx, ws_mass_mx, top1_ws_mx, cand_ids, p_k)
-        lse_base = float(lse_base_mx.item())
-        H = float(H_mx.item())
-        V = float(V_mx.item())
-        ws_mass = float(ws_mass_mx.item())
-        top1_is_ws = bool(top1_ws_mx.item())
-
+        cids_list: list[int] | None = None,
+        p_list_pre: list[float] | None = None,
+    ) -> mx.array:
+        """Build final sampling logits [V] (already scaled by 1/eff_temp) lazily with ZERO `mx.eval` calls!"""
         # 1. Word-Boundary vs. Subword-Continuation Tail Split (strictly mid-word, top-96 fast path!)
         if cfg.use_subword_split and (not top1_is_ws) and ws_mass < 0.20:
             state["sub_clamps"] += 1
             keep_k = (cand_vals >= (cand_vals[0] + math.log(0.02))) & (~self.nl_mask[cand_ids])
-            keep_k = mx.where(mx.any(keep_k), keep_k, self.idx_6[0] == mx.arange(int(cand_ids.shape[0]), dtype=mx.int32))
-            idx_nxt = mx.random.categorical(mx.where(keep_k, cand_vals, -mx.inf) / 0.72)
-            nxt_mx = cand_ids[idx_nxt]
-            z_nxt_mx = z[nxt_mx]
-            mx.eval(nxt_mx, z_nxt_mx)
-            return int(nxt_mx.item()), lse_base - float(z_nxt_mx.item())
+            keep_k = mx.where(mx.any(keep_k), keep_k, mx.arange(int(cand_ids.shape[0]), dtype=mx.int32) == 0)
+            z_sub = mx.full(z_mod.shape, -mx.inf, dtype=mx.float32)
+            z_sub[cand_ids] = mx.where(keep_k, cand_vals / 0.72, -mx.inf)
+            return z_sub
 
-        # Accumulate active pre-Riemann syntax guards (avoids redundant cand_vals re-gathers)
         guards_touched = False
         if (not cfg.allow_poetry) and (
             state["prev_ends_hyphen"] or (cfg.min_para_words > 0 and 0 < state["cur_para_words"] < cfg.min_para_words)
@@ -528,8 +544,6 @@ class GrailSampler:
         if cfg.use_emdash_cooldown and state["emdash_cool"] > 0:
             z_mod = mx.where(self.emdash_mask, z_mod - 1.8, z_mod)
             guards_touched = True
-
-        # Glued-word spacing guard ("Thegarageis")
         if cfg.use_subword_split and state["prev_ends_alpha"] and ws_mass >= 0.45:
             spurious_glue = self.aj_mask & ((z_mod - lse_base) < math.log(0.025))
             z_mod = mx.where(spurious_glue, z_mod - 8.0, z_mod)
@@ -574,7 +588,6 @@ class GrailSampler:
                 eff_temp = max(0.84, eff_temp - 0.04 * cfg.surprisal_wave)
         allow_cliff_xtc = cfg.use_cliff_xtc and ((not cfg.adaptive_cliff_xtc) or stream_flat)
         allow_xtc_here = allow_cliff_xtc and ((not cfg.clause_phase_split) or at_clause_pivot)
-
         in_quotes = state["in_quotes"]
 
         # 4b. Sentence-Start Discourse-Cliché Firewall + Stateful Anti-Antithesis Pivot Guard
@@ -642,7 +655,6 @@ class GrailSampler:
 
         # 3. Split-Scale Dual-Timescale Nullspace-Repel + O(1) Local/Stale Stem Damping + Syntax Opener Anti-Echo
         tangent_deltas: list[tuple[mx.array, float, bool]] = []
-        cids_list: list[int] | None = None
         cand_emb_f32: mx.array | None = None
         if cfg.use_stem_anti_echo and (not in_quotes):
             cand_emb_f32 = self.lm_norm[cand_ids].astype(mx.float32)
@@ -663,7 +675,8 @@ class GrailSampler:
             rc = state["recent_content"]
             p_stems = prompt_stems if (cfg.protect_prompt_stems and prompt_stems) else set()
             if len(rc) > 4:
-                cids_list = cand_ids.tolist()
+                if cids_list is None:
+                    cids_list = cand_ids.tolist()
                 cnt_t = state["tok_cnt_64"]
                 cnt_s = state["stem_cnt_64"]
                 lf_vals = [0.0] * k_cand
@@ -715,7 +728,7 @@ class GrailSampler:
             p_stems_nom = prompt_stems or set()
             if cids_list is None:
                 cids_list = cand_ids.tolist()
-            p_list_nom = p_k.tolist()
+            p_list_nom = p_list_pre if p_list_pre is not None else p_k.tolist()
             p_max_nom = p_list_nom[0] if p_list_nom else 1.0
             nom_vals = [0.0] * k_cand
             any_nom = False
@@ -750,24 +763,60 @@ class GrailSampler:
         if tangent_deltas:
             cand_vals = riemann_compose(cand_vals, tangent_deltas, kl_budget=cfg.kl_budget)
 
-        # 2b. Self-Adaptive / Clause-Phase-Gated PhaVE-XTC
+        # 2b. Branchless Self-Adaptive / Clause-Phase-Gated PhaVE-XTC (zero .tolist() Metal sync!)
         xtc_p = 0.32 * thermo_gain if (allow_xtc_here and thermo_gain >= 0.5) else 0.0
-        if xtc_p > 0.0 and not in_quotes and V >= 1.35 and H >= 0.90:
-            p2 = mx.exp(cand_vals - mx.logsumexp(cand_vals))
-            p2_np = np.array(p2.tolist(), dtype=np.float32)
-            if cids_list is None:
-                cids_list = cand_ids.tolist()
-            order2 = np.argsort(-p2_np)
-            above = [idx for idx in order2 if p2_np[idx] >= 0.14 and cids_list[idx] not in self.exempt_set]
-            if len(above) >= 2 and rng.random() < min(0.50, xtc_p):
-                dx = np.zeros(k_cand, dtype=np.float32)
-                for idx in above[:-1]:
-                    dx[idx] = -6.0
-                cand_vals = cand_vals + mx.array(dx)
+        if xtc_p > 0.0 and (not in_quotes) and V >= 1.35 and H >= 0.90 and rng.random() < min(0.50, xtc_p):
+            p2 = mx.where(mx.isfinite(cand_vals), mx.exp(cand_vals - mx.logsumexp(cand_vals)), 0.0)
+            qual = (p2 >= 0.14) & (~self.ex_mask[cand_ids])
+            n_qual = mx.sum(qual.astype(mx.int32))
+            # Drop all qualifying tokens EXCEPT the lowest-prob qualifying token (exact XTC semantics, 100% GPU!)
+            p2_q = mx.where(qual, p2, 2.0)
+            min_q = mx.min(p2_q)
+            drop_xtc = qual & (p2 > (min_q + 1e-7)) & (n_qual >= 2)
+            cand_vals = mx.where(drop_xtc, cand_vals - 6.0, cand_vals)
 
-        # Scatter back into FULL UNCLIPPED vocabulary logits and eval (nxt, z[nxt]) together!
-        z_mod = z_mod.at[cand_ids].add(cand_vals - cand_orig)
-        nxt_mx = mx.random.categorical(z_mod / eff_temp)
+        delta_cand = mx.where(mx.isfinite(cand_vals) & mx.isfinite(cand_orig), cand_vals - cand_orig, 0.0)
+        z_mod = z_mod.at[cand_ids].add(delta_cand)
+        if cfg.tail_floor_nats > 0.0:
+            floor_cut = mx.max(cand_vals) - cfg.tail_floor_nats
+            z_mod = mx.where(z_mod >= floor_cut, z_mod, -mx.inf)
+        return z_mod / eff_temp
+
+    def _sample_step(
+        self,
+        z: mx.array,
+        state: dict[str, Any],
+        q_basis: mx.array | None,
+        cfg: GrailConfig,
+        rng: np.random.Generator,
+        prompt_is_latin: bool = True,
+        allow_thermostat: bool = True,
+        prompt_stems: set[str] | None = None,
+        copy_trigrams: dict[tuple[int, int], set[int]] | None = None,
+    ) -> tuple[int, float]:
+        z_mod = mx.where(self.ban_mask, -mx.inf, z) if self.ban_mask is not None else z
+        if prompt_is_latin:
+            z_mod = mx.where(self.non_latin_mask, z_mod - 12.0, z_mod)
+        if copy_trigrams and len(state["last_two_ids"]) == 2:
+            banned_next = copy_trigrams.get(state["last_two_ids"])
+            if banned_next:
+                b_ids = [t for t in banned_next if 0 <= t < self.vocab_size and t not in self.exempt_set]
+                if b_ids:
+                    z_mod = z_mod.at[mx.array(b_ids, dtype=mx.int32)].add(-14.0)
+
+        lse_base_mx = mx.logsumexp(z)
+        _, cand_ids, cand_vals, p_k, H_mx, V_mx, ws_mass_mx, top1_ws_mx = _compiled_prestep_1d(z_mod, self.ws_mask)
+
+        # ONE batched Metal eval for all step-1 scalars + top-K indices/probs
+        mx.eval(lse_base_mx, H_mx, V_mx, ws_mass_mx, top1_ws_mx, cand_ids, p_k)
+        lse_base = float(lse_base_mx.item())
+        z_logits = self._build_word_boundary_logits(
+            z_mod, lse_base, cand_ids, cand_vals, p_k,
+            float(H_mx.item()), float(V_mx.item()), float(ws_mass_mx.item()), bool(top1_ws_mx.item()),
+            state, q_basis, cfg, rng,
+            allow_thermostat=allow_thermostat, prompt_stems=prompt_stems,
+        )
+        nxt_mx = mx.random.categorical(z_logits)
         z_nxt_mx = z[nxt_mx]
         mx.eval(nxt_mx, z_nxt_mx)
         return int(nxt_mx.item()), lse_base - float(z_nxt_mx.item())
@@ -1050,9 +1099,11 @@ class GrailSampler:
                 break
             out.append(nxt)
             surprisals.append(surp)
+            # Async GPU prefetch overlapped with CPU state bookkeeping (0.0 ms CPU overhead!)
+            z = step_fn(mx.array([[nxt]], dtype=mx.int32))
+            mx.async_eval(z)
             piece = self._update_state(state, nxt, surp)
             recent_tail = (recent_tail + piece)[-12:]
-            z = step_fn(mx.array([[nxt]], dtype=mx.int32))
 
             if cfg.use_basin_fork and "\n\n" in recent_tail and len(out) + 45 < max_new and p_forks < cfg.max_p_forks:
                 recent_tail = ""

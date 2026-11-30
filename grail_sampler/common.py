@@ -255,6 +255,7 @@ class GrailConfig:
     anti_antithesis: float = 0.0        # Stateful clause-pivot guard against 'not X; it is Y' / 'not X, but Y' clichés
     anti_syntax_echo: float = 0.0       # Sentence-opener grammatical class anti-echo over a 5-sentence window
     surprisal_wave: float = 0.0         # Clause-phase surprisal wave modulation (+explore at pivots, cool mid-clause)
+    tail_floor_nats: float = 0.0        # Human tail floor (e.g. 9.5 nats -> p >= 7.5e-5 * p_max); prunes BPE gibberish, keeps 5-9n tail unclipped
     use_cliff_flip: bool = True
     use_phave_xtc: bool = True
     use_cliff_xtc: bool = True          # Unified toggle used by MLX (synced with cliff_flip/phave_xtc below)
@@ -294,6 +295,8 @@ class GrailConfig:
             flat_temp_boost=0.20,
             hot_temp_cool=0.12,
             anti_antithesis=1.0,
+            anti_syntax_echo=0.6,
+            tail_floor_nats=9.5,
             max_fork_surp=2.80,
         )
 
@@ -307,6 +310,7 @@ class GrailConfig:
             use_cliff_xtc=False,
             flat_temp_boost=0.26,
             hot_temp_cool=0.12,
+            tail_floor_nats=9.5,
             max_fork_surp=2.85,
         )
 
@@ -322,6 +326,8 @@ class GrailConfig:
             hot_temp_cool=0.12,
             anti_nominalization=0.50,
             anti_antithesis=1.0,
+            anti_syntax_echo=0.6,
+            tail_floor_nats=9.5,
             min_para_words=40,
             max_fork_surp=3.10,
         )
@@ -346,6 +352,9 @@ class GrailSCConfig:
     anti_antithesis: float = 0.0
     anti_syntax_echo: float = 0.0
     surprisal_wave: float = 0.0
+    tail_floor_nats: float = 0.0        # Human tail floor (e.g. 9.5 nats); prunes >9.5n BPE glitches while keeping 5-9n tail unclipped
+    probe_temp: float = 1.0             # Optional JSD probe temp (>1.0 keeps JSD sensitive on collapsed chat-mode junctions)
+    neg_refresh_window: int = 0         # Paragraph-level negative-stream anchor refresh window (e.g. 96 tok prevents LLR dilution)
     min_para_words: int = 35
     ns_fast_lam: float = 0.90
     ns_slow_lam: float = 0.80
@@ -376,6 +385,10 @@ class GrailSCConfig:
             hot_temp_cool=0.12,
             anti_nominalization=0.50,
             anti_antithesis=1.0,
+            anti_syntax_echo=0.6,
+            tail_floor_nats=9.5,
+            probe_temp=1.25,
+            neg_refresh_window=96,
             min_para_words=40,
             max_fork_surp=3.15,
             s1_branches=4,

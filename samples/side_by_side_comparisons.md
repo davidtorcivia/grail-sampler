@@ -134,6 +134,33 @@ All excerpts below are **verbatim, unedited** outputs from our benchmark archive
 
 > When you press a key on your keyboard and expect data to appear on screen, you are triggering a cascade of hardware interactions that render simple abstract complexity comparisons like B-tree versus LSM-tree largely irrelevant to the cold hard truth of nanoseconds. Engineers often invoke Big-O notation to declare that B-trees are faster for random reads because they have a shallow, logarithmic depth, typically five or six levels for a dataset spanning a terabyte. This sounds efficient in a vacuum, but on metal, a B-tree read is a series of jagged, unpredictable memory hunts. Each level of the B-tree node usually resides in a separate page, often pages that are miles apart in physical disk blocks or scattered across the SSD’s flash translation layer. A single sequential query might span five distinct random I/O operations if the pruning factor is low or if the directory pointers in memory are stale. Modern solid-state drives promise fifty microsecond latency for random access, but that number is a best-case scenario under light load. Under contention, as other processes hammer the same memory controller or as garbage collection threads inside the SSD chatter with the host bus interface, that latency doubles or triples. [...]
 
+---
+
+## 7. `v0.8.0` Breakthroughs (`0 MB` Extra Weights, Step 95): `tail_floor_nats=9.5`, Anchor-Refresh & `GRAIL-SC-SMC`
+
+### 7A. 589-Word Chat Technical Essay — 3/3 Encoder Sweep + Blind `Gemma-4` Judge `9 / 9 / 9` (`GRAIL-SC v0.8`)
+
+**Prompt:** *Why B-Trees Still Beat LSM-Trees on Read-Heavy Workloads* (`chat_btrees_long`, Step 95, 100% stock `Qwen3.6-35B-A3B` in clean chat mode with `tail_floor_nats=9.5`, `probe_temp=1.25`, `neg_refresh_window=96`). Anchor-Refresh lifted late-essay contrastive LLR **`3.6×`** (`0.103 → 0.368`) while scoring **`Acc = 9 / Coh = 9 / Nat = 9`** from an independent cross-family judge (`Gemma-4-12B-it`).
+
+| Arm | Extra Weights | Words | Desklib AI% | TMR0 AI% | ModB0 AI% | stEcho | anti | LLR (Late) | Blind Judge (Acc/Coh/Nat) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`GRAIL-SC v0.8`** (`sc_tf95`) | **`0 MB`** | 578 | **5.1%** | **1.9%** | **1.6%** | 0.157 | **0** | 0.103 | **9 / 10 / 9** |
+| **`GRAIL-SC v0.8 + Anchor`** (`sc_tf95_anchor`) | **`0 MB`** | **589** | **4.1%** | **1.8%** | **1.7%** | **0.124** | **0** | **0.368 (3.6×)** | **9 / 9 / 9** |
+
+> When you query a database, the hardware does not care about your algebra. It cares about electrons moving through transistors and magnetic flux switching in platters or charge traps in silicon. To understand why traditional B-trees often beat Log-Structured Merge-trees, specifically for point lookups, you have to look past SQL execution plans and watch how the CPU bus, memory hierarchy, and storage controller tick. A B-tree is a balanced tree where every node lives on disk or RAM, usually in eight-kilobyte or sixteen-kilobyte pages. When you search for a specific key, the engine walks the root down to a leaf. On a hard drive, this is catastrophic. A modern spindle takes nine milliseconds to move a read/write head and wait for rotation. If your index is deep, you might spawn twelve separate mechanical seeks. That is nearly a hundred milliseconds of pure stall time. The CPU sits idle. You are bounded by the physical limitation of aluminum spinning in a vacuum. Even on solid-state drives, physical NAND cells are not scattered randomly for every random seek in a way that helps speed. While flash has no mechanical parts, the controller still has to manage wear leveling and garbage collection, and raw random IOPS have a soft ceiling usually around one hundred thousand for enterprise SAS or NVMe drives.
+>
+> Now look at how the operating system helps this walking process. Linux keeps a page cache in kernel memory. If you query the same B-tree leaf page twice, the second hit comes from RAM, almost instantly. But if your working set fits in RAM, index size becomes irrelevant; it is just memory copies. The B-tree node pointers are tight. You load a page, compare keys, follow a physical address offset, and load the next page. The CPU prefetcher guesses the linear scan if the tree is dense and sorts well. It works because the data is localized. The bytes you need are physically next to the bytes you just looked at. This spatial locality is cheap. [...]
+
+### 7B. `GRAIL-SC-SMC v0.8` (`K=3, B=6`, `0 MB`) — `88.2%` `Mesmer-9B` HUMAN + Blind Judge `9 / 8 / 8`
+
+| Arm | Extra Weights | Words | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | stEcho | anti | Blind Judge (Acc/Coh/Nat) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`GRAIL-SC-SMC v0.8`** (`lit_boredom`) | **`0 MB`** | 320 | **88.2% HUMAN** | **2.2%** | **15.3%** | **1.6%** | **0.140** | **0** | **9 / 8 / 8** |
+
+> Boredom—this iconic mental state of incomprehensible tedium and lachrymose sighing—has in recent years become a political issue. Last fall a New York Times article described how teachers are tempted to plug multimedia into bored students, how political debates monitor boredom in their audiences, and how CEOs spend the gobs of money available on just about anything to distract people from binging on smart phones.
+>
+> Boredom is associated with several bad things in general culture: laziness, sloth, listlessness, vacuity, absence of purpose, even degradation. [...]
+
 ### Why Earlier Chat Samples Had Contrastive `"not X; it is Y"` Formulations (and How `v0.6.0`–`v0.7.0` Fixed Both Causes)
 
 Testing `Step 89` against `Step 91 / 91b` revealed **two separate causes** of `"is not X; it is Y"` contrastive clichés:
