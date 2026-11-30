@@ -70,6 +70,67 @@ def antithesis_count(text: str) -> int:
     """Count balanced contrastive antithesis clichés ('is not X; it is Y', 'not by X, but by Y', 'no X, only Y')."""
     return len(ANTITHESIS_RE.findall(text))
 
+
+# Compact grammatical sentence-opener taxonomy for zero-cost syntactic-template anti-echo
+OPENER_CLASSES: dict[int, frozenset[str]] = {
+    1: frozenset({"the", "a", "an", "this", "that", "these", "those", "such", "each", "every"}),
+    2: frozenset({"it", "its", "they", "their", "we", "our", "you", "your", "i", "he", "she", "one", "there"}),
+    3: frozenset({"when", "while", "although", "though", "because", "since", "if", "unless", "whereas", "before", "after", "once", "until"}),
+    4: frozenset({"in", "on", "at", "for", "with", "by", "from", "as", "to", "through", "during", "under", "over", "between", "without", "within", "across"}),
+    5: frozenset({"however", "yet", "still", "even", "often", "usually", "always", "never", "sometimes", "here", "now", "then", "thus", "hence", "instead", "rather", "meanwhile", "furthermore", "moreover", "ultimately"}),
+}
+OPENER_WORD_TO_CLASS: dict[str, int] = {
+    w: cls_id for cls_id, words in OPENER_CLASSES.items() for w in words
+}
+
+
+def surprisal_psd_metrics(surprisals: list[float]) -> dict[str, float]:
+    """Compute temporal rhythm metrics (std, lag-1/2/4 autocorrelation, high/low spectral ratio) of token surprisals."""
+    n = len(surprisals)
+    if n < 16:
+        return {"mean": 0.0, "std": 0.0, "acf1": 0.0, "acf2": 0.0, "acf4": 0.0, "low_high_ratio": 0.0}
+    mean = sum(surprisals) / n
+    centered = [x - mean for x in surprisals]
+    var = sum(x * x for x in centered) / n
+    if var < 1e-12:
+        return {"mean": round(mean, 4), "std": 0.0, "acf1": 0.0, "acf2": 0.0, "acf4": 0.0, "low_high_ratio": 0.0}
+
+    def _acf(lag: int) -> float:
+        if lag >= n:
+            return 0.0
+        cov = sum(centered[i] * centered[i + lag] for i in range(n - lag)) / n
+        return cov / var
+
+    # Pure-Python low-frequency vs high-frequency DFT power ratio (zero numpy dependency)
+    import math as _math
+    half = n // 2
+    low_cut = max(2, half // 4)
+    low_p = 0.0
+    high_p = 0.0
+    for k in range(1, half + 1):
+        ang = 2.0 * _math.pi * k / n
+        re_s = 0.0
+        im_s = 0.0
+        for t, val in enumerate(centered):
+            a = ang * t
+            re_s += val * _math.cos(a)
+            im_s -= val * _math.sin(a)
+        pwr = (re_s * re_s + im_s * im_s) / n
+        if k <= low_cut:
+            low_p += pwr
+        else:
+            high_p += pwr
+    low_avg = low_p / max(low_cut, 1)
+    high_avg = high_p / max(half - low_cut, 1)
+    return {
+        "mean": round(mean, 4),
+        "std": round(_math.sqrt(var), 4),
+        "acf1": round(_acf(1), 4),
+        "acf2": round(_acf(2), 4),
+        "acf4": round(_acf(4), 4),
+        "low_high_ratio": round(low_avg / max(high_avg, 1e-9), 4),
+    }
+
 PROMPT_META_WORDS = frozenset({
     "write", "long", "deeply", "observed", "literary", "essay", "technical", "words",
     "titled", "concrete", "details", "natural", "voice", "paragraphs", "explain", "tone",
@@ -192,6 +253,8 @@ class GrailConfig:
     hot_temp_cool: float = 0.0          # Smooth upper-ceiling cool when s_bar > 2.68 (two-sided Goldilocks band)
     anti_nominalization: float = 0.0    # Spectral filter suppressing non-prompt Latinate bloat on word-starts
     anti_antithesis: float = 0.0        # Stateful clause-pivot guard against 'not X; it is Y' / 'not X, but Y' clichés
+    anti_syntax_echo: float = 0.0       # Sentence-opener grammatical class anti-echo over a 5-sentence window
+    surprisal_wave: float = 0.0         # Clause-phase surprisal wave modulation (+explore at pivots, cool mid-clause)
     use_cliff_flip: bool = True
     use_phave_xtc: bool = True
     use_cliff_xtc: bool = True          # Unified toggle used by MLX (synced with cliff_flip/phave_xtc below)
@@ -281,6 +344,8 @@ class GrailSCConfig:
     hot_temp_cool: float = 0.0
     anti_nominalization: float = 0.0
     anti_antithesis: float = 0.0
+    anti_syntax_echo: float = 0.0
+    surprisal_wave: float = 0.0
     min_para_words: int = 35
     ns_fast_lam: float = 0.90
     ns_slow_lam: float = 0.80

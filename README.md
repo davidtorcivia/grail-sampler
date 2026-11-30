@@ -1,12 +1,12 @@
-# GRAIL (`grail-sampler` v0.6.0)
+# GRAIL (`grail-sampler` v0.7.0)
 
 **Geometric Riemannian Anti-Echo & Long-Horizon Decoding** — a drop-in, model-agnostic logit-space sampler (`0 MB` extra weights, `0` model hooks) for PyTorch/HuggingFace, Apple Silicon MLX, oMLX, vLLM, llama.cpp, and SGLang.
 
-- **[Technical Paper (`paper/grail_paper.md`)](paper/grail_paper.md)** — Fisher-Rao trust-region math, ablations, and Radon–Nikodym support-collapse limits.
+- **[Technical Paper (`paper/grail_paper.md`)](paper/grail_paper.md)** — Fisher-Rao trust-region math, ablations, Layer-35 Law-5 collapse probe, and 9-sampler head-to-head.
 - **[Blog Post 1: The Eight Laws of Machine Tells](posts/the_laws_of_machine_tells.md)** — Written by `Artaud v3-tech-RL130` + `GRAIL`.
 - **[Blog Post 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md)** — Written by `Artaud v3-tech-RL130` + `GRAIL`.
 - **[Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md)** — Verbatim `std_minp` vs. `GRAIL` / `GRAIL-SC` outputs beating `Mesmer-9B` and live `Pangram 4.1`.
-- **[Engine Integrations (`examples/`)](examples/README.md)** — HuggingFace, MLX, oMLX, vLLM (V0 & V1), llama.cpp (Python & C++), and SGLang.
+- **[Engine Integrations (`examples/`)](examples/README.md)** — HuggingFace, MLX (`GRAIL`, Batched `B=2` `GRAIL-SC`, Batched `B=4` `GRAIL-SMC`), oMLX, vLLM (V0 & V1), llama.cpp (Python & C++), and SGLang.
 
 ![GRAIL & GRAIL-SC Pipeline](assets/tail_split_architecture.svg)
 
@@ -19,9 +19,10 @@
 | Model + Sampler | Extra Weights | Domain | Words | Mesmer P(H) | Desklib AI% | TMR AI% | ModB AI% | Live Pangram 4.1 |
 | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Stock `Qwen3.6-35B-A3B` + `std_minp` (baseline) | `0 MB` | Literary | 304 | 0.2% | 99.98% | 98.6% | 98.8% | — |
+| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC v0.7`** *(4/4 Stock Sweep!)* | **`0 MB`** | Literary | 209 | **95.8% HUMAN** | **8.1%** | **3.5%** | **1.5%** | — |
+| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SMC` (`B=4`)** | **`0 MB`** | Technical | 330 | **87.3% HUMAN** | **3.5%** | 82.7% | **2.1%** | — |
 | **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC`** | **`0 MB`** | Literary | 313 | **97.1% HUMAN** | **0.1%** | 98.1% | 98.7% | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC`** | **`0 MB`** | Technical | 368 | **81.7% HUMAN** | **11.4%** | 98.3% | 98.7% | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC` (Chat)** | **`0 MB`** | Technical | 794 | 0.0% *(Law 5)* | **0.6%** | **1.5%** | **5.8%** | — |
+| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC` (Chat, `26 tok/s`)** | **`0 MB`** | Technical | 544 | 0.0% *(Law 5)* | **2.0%** | **2.0%** | **1.6%** | — |
 | **`Artaud v3` + `GRAIL`** | Prose-tuned | Literary | **1,098** | **47.3% HUMAN** | **0.1%** | **1.4%** | **1.6%** | **`100% HUMAN`** |
 | **`Artaud v3-tech-RL` + `GRAIL`** | Prose-tuned | Literary | **918** | **99.2% HUMAN** | **0.3%** | **1.6%** | **1.7%** | — |
 | **`Artaud v3-tech-RL` + `GRAIL`** | Prose-tuned | Technical | 157 | **87.4% HUMAN** | **0.5%** | **2.1%** | **1.5%** | — |
@@ -67,8 +68,9 @@ Standard decoding (`T = 0.8, min_p = 0.05` or `top_p = 0.9`) uses a uniform cuto
 - **Split-Scale Morphological Stem Anti-Echo (Fisher-Rao `KL <= kl_budget`):** Slow 250-tok EMA orthogonal to prompt SVD subspace `Q_prompt` (zero topic drift); fast 15-tok EMA + 64-tok 5-char stem log-frequency damper unprojected (kills local noun loops).
 - **Two-Sided Goldilocks Surprisal Thermostat:** Gently lifts flat RLHF valleys (`s_bar < 2.15`, `flat_temp_boost`) and cools overheated literary runs (`s_bar > 2.68`, `hot_temp_cool`).
 - **Prompt-Exempt Anti-Nominalization Filter:** Optional word-start Fisher-Rao filter suppressing non-prompt Latinate bloat (`-tion/-ment/-ity`, `paradigm`, `manifestation`, `furthermore`) while exempting all prompt stems.
-- **Stateful Anti-Antithesis Clause-Pivot Guard (`v0.6.0`):** Deterministic pre-Riemann syntax guard (`anti_antithesis=1.0`) that tracks negation clauses outside quotation marks and gently damps RLHF contrastive hedges (`not merely/just/simply`) and pivot templates (`; it`, `— rather`, `, instead`) without hurting clean prose.
-- **Black-Box Self-Contrastive RLHF-Subtraction (`GRAIL-SC`):** JSD-gated `clip(log P_+ - log P_-, -3, +3)` using two frames of the exact same model, with `eos` exempt.
+- **Stateful Anti-Antithesis & Syntactic-Opener Guards (`v0.6.0`–`v0.7.0`):** Pre-Riemann clause-pivot guard (`anti_antithesis=1.0`) damps RLHF contrastive templates (`not merely/just/simply`, `; it`, `— rather`); optional `anti_syntax_echo` damps repeated grammatical sentence-opener classes over a 5-sentence window, and optional `surprisal_wave` boosts clause-start exploration.
+- **Black-Box Self-Contrastive RLHF-Subtraction (`GRAIL-SC`, Batched `B=2`) & Trajectory SMC (`GRAIL-SMC`, Batched `B=4`):** JSD-gated `clip(log P_+ - log P_-, -3, +3)` runs in **one batched `B = 2` forward pass (`32.4 tok/s`, `2.08×` faster)** via `make_batched_sc_stepper`; `GrailSMCSampler` advances `B = 4` parallel trajectories with `<0.5 ms` GPU cache resampling (`cache.filter(...)`) across `KVCache`, `RotatingKVCache`, and hybrid DeltaNet `ArraysCache`.
+- **Near-Native Throughput & `32×` Smaller Unembedding (`v0.7.0`):** Branchless GPU Fisher-Rao composition (zero `.item()` stalls), vectorized `O(1)` sliding-window counters, and `dequant_lm_head_norm(..., proj_dim=128)` (`63.6 MB` vs `2,034 MB` FP32) push single-stream `GRAIL v0.7` to **`38.9 tok/s`** (`88%` of raw `std_minp` on `Qwen3.6-35B-A3B`).
 
 ---
 
@@ -163,7 +165,7 @@ Prompt framing interacts strongly with logit-space decoding—especially on stoc
 See [`examples/README.md`](examples/README.md) for the full matrix. All adapters are verified by unit tests in [`tests/test_examples.py`](tests/test_examples.py):
 
 - **HuggingFace Transformers:** [`examples/huggingface_grail.py`](examples/huggingface_grail.py) (`GRAIL` & `GRAIL-SC`)
-- **Apple Silicon MLX (`mlx-lm`):** [`examples/mlx_grail_demo.py`](examples/mlx_grail_demo.py) (with `<0.5 ms` KV/DeltaNet Basin-Fork rewind)
+- **Apple Silicon MLX (`mlx-lm`):** [`examples/mlx_grail_demo.py`](examples/mlx_grail_demo.py) (`GRAIL`, Batched `B=2` `GRAIL-SC`, Batched `B=4` `GRAIL-SMC`, `--proj-dim 128`)
 - **oMLX:** [`examples/omlx_integration.py`](examples/omlx_integration.py) (`OmlxGrailLogitsProcessor` + `~/.omlx/grail_models.json` + passthrough sampler)
 - **vLLM (V0 & V1):** [`examples/vllm_integration.py`](examples/vllm_integration.py) (`VllmGrailLogitsProcessor` & batch-aware `VllmV1GrailLogitsProcessor`)
 - **llama.cpp:** [`examples/llamacpp_integration.py`](examples/llamacpp_integration.py) (`LlamaCppGrailProcessor` for `llama-cpp-python` + native C++ `llama_sampler_i` plugin skeleton)
@@ -173,7 +175,47 @@ See [`examples/README.md`](examples/README.md) for the full matrix. All adapters
 
 ## Benchmarks (`0 MB` Extra Weights, `0` Model Hooks)
 
-### 1. Clean Chat-Mode Stock Validation (`v0.5.0`, Step 89, `enable_thinking=False`)
+### 1. Throughput & Memory Optimization (`v0.7.0`, Step 92, Stock `Qwen3.6-35B-A3B`)
+
+![GRAIL v0.7 Throughput and Memory Optimization](assets/v07_speed_and_memory.svg)
+
+| Mode (Apple Silicon, `Qwen3.6-35B-A3B`) | Decode tok/s | vs. `std_minp` | `lm_norm` RAM | Notes |
+| :--- | ---: | ---: | ---: | :--- |
+| `std_minp` (`T=0.8, min_p=0.05`) | 44.3 | 100% | 0 MB | Baseline truncation |
+| **`GRAIL v0.7`** (FP16, branchless 2-eval) | **38.9** | **88%** | 1,017 MB | `+38%` vs `v0.5` (`28.1 tok/s`) |
+| **`GRAIL v0.7`** (`proj_dim=128`, JL-FP16) | **38.9** | **88%** | **63.6 MB** | **`32×` smaller** vs `2,034 MB` FP32 |
+| **`GRAIL-SC v0.7`** (Batched `B=2`) | **32.4** | **73%** | 1,017 MB | **`2.08×` faster** vs `v0.5` (`15.6 tok/s`) |
+| **`GRAIL-SMC v0.7`** (Batched `B=4`) | **19.7** | 44% | 1,017 MB | 4 parallel trajectories + GPU `filter()` |
+
+### 2. Head-to-Head vs. Published Samplers + Cross-Family Judge (Step 94, Stock `Qwen3.6-35B-A3B`, `0 MB`)
+
+Mean across 4 prompts (2 technical + 2 literary), judged blindly on 1–10 Accuracy / Coherence / Naturalness by an independent model family (`Gemma-4-12B-it`):
+
+![Step 94 9-Sampler Head-to-Head](assets/baseline_head_to_head.svg)
+
+| Sampler (Identical Stock Weights) | Mesmer P(H) Mean (Peak) | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho | Anti (4) | Judge Acc / Coh / Nat |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `min_p` (Nguyen et al. 2024) | 0.0% (0.0%) | 99.5% | 71.3% | 74.7% | 0.0% | 0.284 | 3 | 9.0 / 10.0 / 8.5 |
+| `top_p` (Holtzman et al. 2020) | 0.0% (0.0%) | 99.7% | 95.2% | 75.2% | 1.2% | 0.348 | 2 | 9.5 / 9.5 / 9.2 |
+| `DRY` (Repetition Penalty) | 0.0% (0.0%) | 94.3% | 71.6% | 50.4% | 0.0% | 0.309 | 3 | 7.5 / 9.2 / 7.8 |
+| `Typical` (Meister et al. 2023) | 3.5% (14.0%) | 62.8% | 58.6% | 74.7% | 4.1% | 0.283 | 0 | 9.0 / 9.8 / 8.5 |
+| `XTC` (Standalone) | 17.0% (67.9%) | 80.8% | 74.7% | 74.3% | 6.7% | 0.239 | 0 | 7.8 / 8.8 / 7.8 |
+| `Eta` (Hewitt et al. 2022) | 18.9% (70.8%) | 73.6% | 65.5% | 3.3% | 12.7% | 0.242 | 0 | 8.0 / 9.0 / 8.8 |
+| **`GRAIL v0.7`** (Single-Stream) | 7.8% (30.5%) | **29.0%** | **36.7%** | 41.3% | 17.1% | 0.231 | **0** | 6.0 / 5.2 / 5.2 |
+| **`GRAIL-SC v0.7`** (Batched `B=2`) | 5.6% (21.9%) | **7.5%** | **2.6%** | **1.7%** | **18.0%** | **0.222** | **0** | 6.8 / 6.0 / 6.2 |
+| **`GRAIL-SMC v0.7`** (Batched `B=4`) | **22.6% (87.3%)** | 50.6% | 70.3% | 43.5% | 16.4% | 0.257 | **0** | **7.8 / 7.2 / 7.0** |
+
+- **`GRAIL-SC v0.7` (`B=2`)** cuts `Desklib` **`8×–13×` lower** (`7.5%` vs `62.8%–99.7%`) and `TMR0` **`22×–36×` lower** (`2.6%` vs `58.6%–95.2%`) than every published baseline while matching published human books' `>5n` tail (`18.0%` vs `18.3%`) with `0` antithesis.
+- **`GRAIL-SMC v0.7` (`B=4`)** achieves the **#1 `Mesmer-9B` mean (`22.6%`) and technical peak (`87.3%` HUMAN)** across all 9 samplers while recovering `+1.8` Accuracy (`6.0 → 7.8`, beating `DRY` and tying `XTC`) and `+2.0` Coherence (`5.2 → 7.2`) over single-stream `GRAIL` by pruning outlier tokens on the fly.
+
+### 3. Mechanistic Diagnostics: Layer-35 Law-5 Collapse & Clause-Start Surprisal Wave (Step 93)
+
+![Layer 35 Law 5 Collapse and Clause-Start Surprisal Wave](assets/layer_collapse_and_surprisal_wave.svg)
+
+- **Exact layer of Law 5 collapse (`Qwen3-4B-Instruct`, 36 layers):** Up through `L=32` (`89%` depth), `chat_assistant` still carries `H = 2.74` and **`13.89%`** `>5`-nat tail mass (richer than `raw_doc`'s `8.58%`). Then the final two layers (`L=32 → 35`) collapse chat entropy `18×` (`2.74 → 0.15`) and crush `>5n` mass **`50×`** (`13.89% → 0.28%`), whereas `raw_doc` finishes at **`16.26%`**.
+- **Clause-start surprisal wave:** Pre-2020 human prose peaks **`+0.97 nats` higher at clause starts** (`3.69` vs `2.72` mid-clause). Stock `GRAIL-SC` matches human `mean` (`2.92` vs `2.88`), `std` (`3.16` vs `3.10`), and `>5n` (`22.6%` vs `22.2%`) within `1.1%`; adding `anti_syntax_echo` + `surprisal_wave` in Step 92 delivered our first **4/4 all-architecture sweep on 100% stock `Qwen3.6`** (`Mesmer 95.8% | Desklib 8.1% | TMR0 3.5% | ModB0 1.5% | anti = 0`).
+
+### 4. Clean Chat-Mode Stock Validation (`v0.5.0`, Step 89, `enable_thinking=False`)
 
 ![Step 89 Clean Chat-Mode 3-Encoder Sweep](assets/step89_stock_3encoder_sweep.svg)
 
@@ -189,7 +231,7 @@ See [`examples/README.md`](examples/README.md) for the full matrix. All adapters
 - Standouts (clean chat mode, zero war-story framing): `Qwen3.6` + `GRAIL-SC v0.5` on `real_tech_1` (`798w`) hit **Desklib `4.3%` / TMR0 `1.6%` / ModB0 `1.4%` / Slop `1.000`**; `real_tech_2` (`794w`) hit **`0.6%` / `1.5%` / `5.8%`**; single-stream `Gemma-4` + `GRAIL v0.5` (`26.7 tok/s`) on `real_tech_2` (`750w`) hit **`7.8%` / `1.5%` / `2.5%`**.
 - **Honest limit:** In chat-assistant mode on 2026 stock RLHF models, `GRAIL`/`GRAIL-SC` sweeps all three neural encoders while `Mesmer-9B` remains at `0.0%` due to Law 5 chat-role collapse and synthetic pretraining saturation. Stripping the chat role via `auto_document_frame` lifts stock `Qwen3.6` + `GRAIL-SC` to **`19.1%` mean / `81.7%` technical & `97.1%` literary peak `Mesmer P(H)`**, and running `GrailConfig.goldilocks()` on prose-tuned weights (`Artaud v3` / `RL130`) clears all 4 detectors (**`54.8%–99.2%` `Mesmer P(H)`**, **`100% HUMAN` on live Pangram 4.1 at `1,098` words**).
 
-### 2. Cross-Architecture Stock LLM Benchmark (Step 65, 138 Essays, Raw Document Framing)
+### 5. Cross-Architecture Stock LLM Benchmark (Step 65, 138 Essays, Raw Document Framing)
 
 ![Cross-Architecture Stock LLM Benchmark](assets/cross_arch_benchmark.svg)
 
@@ -206,7 +248,7 @@ See [`examples/README.md`](examples/README.md) for the full matrix. All adapters
 | `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL`** | 6 | 0.2% | **20.5%** | **97.9%** | 99.1% | 16.2% | **0.160** | 0.741 | 29.7 |
 | `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL-SC`** | 6 | **19.1%** | 20.8% | 98.0% | 99.0% | 18.2% | 0.186 | **0.864** | 17.9 |
 
-### 3. Leave-One-Out Ablation & Goldilocks Sweep (Steps 67 & 88)
+### 6. Leave-One-Out Ablation & Goldilocks Sweep (Steps 67 & 88)
 
 ![Leave-One-Out Ablation](assets/leave_one_out_ablation.svg)
 

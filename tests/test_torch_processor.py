@@ -440,6 +440,71 @@ def test_presets_and_helpers() -> None:
     assert self_echo_score("short text") == 0.0
 
 
+def test_v07_syntax_echo_surprisal_wave_proj_dim_and_psd() -> None:
+    from grail_sampler import surprisal_psd_metrics
+
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 32)
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False,
+            anti_syntax_echo=1.0, surprisal_wave=1.0,
+        ),
+        proj_dim=8,
+    )
+    # 1. Johnson-Lindenstrauss proj_dim=8 reduces [V, 32] -> [V, 8] with unit L2 row norms
+    assert proc.lm_norm is not None and tuple(proc.lm_norm.shape) == (V, 8)
+    norms = torch.norm(proc.lm_norm, dim=-1)
+    assert torch.allclose(norms, torch.ones(V), atol=1e-4)
+
+    # 2. anti_syntax_echo: open two sentences with " the" (id=1, DET), then verify " the" < " it" (id=29, PRON) at sent start
+    proc._prompt_len = 1
+    for _ in range(2):
+        proc._ingest_last_token(1)   # " the" (sent_tok_pos==0 -> records DET)
+        proc._ingest_last_token(15)  # " apple"
+        proc._ingest_last_token(17)  # "." (resets sent_tok_pos to 0)
+    z = torch.full((V,), -6.0)
+    z[1] = 2.5   # " the" (DET, repeated 2x)
+    z[29] = 2.5  # " it" (PRON, 0x)
+    out_start = proc._transform_1d(z)
+    assert float(out_start[1].item()) < float(out_start[29].item()) - 0.15
+
+    # Quote exemption: inside quotes, anti_syntax_echo stays silent
+    proc.state["in_quotes"] = True
+    out_q = proc._transform_1d(z)
+    assert abs(float(out_q[1].item()) - float(out_q[29].item())) < 1e-4
+    proc.state["in_quotes"] = False
+
+    # 3. surprisal_wave: clause pivot (sent_tok_pos==0 -> T=1.08) has smaller top-gap than mid-clause (pos=10 -> T=0.95)
+    proc2 = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False,
+            use_cadence=False, use_thermostat=False, surprisal_wave=1.0,
+        ),
+    )
+    zw = torch.full((V,), -6.0)
+    zw[15] = 4.0
+    zw[16] = 2.0
+    out_pivot = proc2._transform_1d(zw)
+    gap_pivot = float((out_pivot[15] - out_pivot[16]).item())
+    proc2.state["sent_tok_pos"] = 10
+    proc2.state["clause_tok_pos"] = 10
+    out_mid = proc2._transform_1d(zw)
+    gap_mid = float((out_mid[15] - out_mid[16]).item())
+    assert gap_pivot < gap_mid - 0.15
+
+    # 4. surprisal_psd_metrics: smooth wave has higher acf1 & low_high_ratio than alternating noise
+    smooth_wave = [2.5 + 1.5 * math.sin(2 * math.pi * i / 16.0) for i in range(64)]
+    alt_noise = [2.5 + (1.5 if i % 2 == 0 else -1.5) for i in range(64)]
+    m_smooth = surprisal_psd_metrics(smooth_wave)
+    m_alt = surprisal_psd_metrics(alt_noise)
+    assert m_smooth["acf1"] > 0.7 and m_alt["acf1"] < -0.7
+    assert m_smooth["low_high_ratio"] > m_alt["low_high_ratio"] * 10.0
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -473,6 +538,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_presets_and_helpers(self) -> None:
         test_presets_and_helpers()
+
+    def test_v07_syntax_echo_surprisal_wave_proj_dim_and_psd(self) -> None:
+        test_v07_syntax_echo_surprisal_wave_proj_dim_and_psd()
 
 
 if __name__ == "__main__":

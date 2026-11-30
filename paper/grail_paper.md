@@ -86,7 +86,12 @@ An acoustic comparison of 12 pre-2020 human technical essays ($99.5\%$ `Mesmer-9
 - **On-Manifold Basin-Fork (MLX):** Samples $4$ short branches ($44\text{–}56$ tok) at Sentence 1 and rescue-only $3$-branch forks at paragraph breaks using `<0.5 ms` bit-exact KV/DeltaNet cache rewind to escape bistable Sentence-1 AI valleys.
 
 ### 3.6 Stateful Anti-Antithesis Clause-Pivot Guard (`v0.6.0`) & Prompt Hygiene
-Stock RLHF models frequently emit balanced contrastive templates (*"is not merely X; it is Y"*, *"does not X; it Ys"*), which are further amplified by "pink-elephant" negative system instructions (explicitly writing *"Avoid 'is not X; it is Y'"* primed $3$ opening antithesis hits on `Qwen3.6-35B-A3B` in Step 89, which dropped to $0$ when the instruction was removed in Step 91b). When `anti_antithesis > 0`, GRAIL tracks clause-level negation state outside quotation marks and applies a deterministic pre-Riemann syntax guard directly to word-boundary logits: damping contrastive hedges (`merely`, `just`, `simply`) immediately after a negation trigger (`-2.0`), semicolon/em-dash contrastive pivots (`; it`, `— rather`, `; instead`) (`-2.6`), comma contrastive pivots (`-2.2`), and semicolons/dashes inside negated clauses (`-1.1`), plus a `-3.5` branch-scoring penalty inside MLX Basin-Fork. Placing this guard alongside the discourse/em-dash syntax masks (rather than inside the KL-budgeted Fisher-Rao composition) prevents other tangent vectors from drowning it out while keeping it completely silent on clean prose (cutting `ModB0` from $87.5\% \to 5.8\%$ when an unprompted antithesis pivot fires in Step 91, and further lowering `Desklib` $8.1\% \to 6.7\%$ and `stEcho` $0.141 \to 0.106$ in Step 91b).
+Stock RLHF models frequently emit balanced contrastive templates (*"is not merely X; it is Y"*, *"does not X; it Ys"*), which are further amplified by "pink-elephant" negative system instructions (explicitly writing *"Avoid 'is not X; it is Y'"* primed $3$ opening antithesis hits on `Qwen3.6-35B-A3B` in Step 89, which dropped to $0$ when the instruction was removed in Step 91b). When `anti_antithesis > 0`, GRAIL tracks clause-level negation state outside quotation marks and applies a deterministic pre-Riemann syntax guard directly to word-boundary logits: damping contrastive hedges (`merely`, `just`, `simply`) immediately after a negation trigger (`-2.0`), semicolon/em-dash contrastive pivots (`; it`, `— rather`, `; instead`) (`-2.6`), comma contrastive pivots (`-2.2`), and semicolons/dashes inside negated clauses (`-1.1`), plus a `-3.5` branch-scoring penalty inside MLX Basin-Fork. Placing this guard alongside the discourse/em-dash syntax masks (rather than inside the KL-budgeted Fisher-Rao composition) prevents other tangent vectors from drowning it out while keeping it completely silent on clean prose (cutting `ModB0` from $87.5\% \to 5.8\%$ when an unprompted antithesis pivot fires in Step 91, and achieving $12/12$ `anti = 0` across all `v0.7.0` evaluations in Steps 92 and 94).
+
+### 3.7 Throughput Optimizations, Syntactic-Opener Anti-Echo & Batched SMC (`v0.7.0`)
+- **Branchless 2-Eval Hot Loop & `32×` Smaller `lm_norm`:** Replacing per-delta `.item()` host syncs inside `riemann_compose` and Cliff-Flip with branchless GPU `where` masks, replacing `O(320)` per-token dict rebuilds with `O(1)` sliding-window counters (fully GPU-vectorized via dense `stem5_id` tensors in PyTorch), using top-96 mid-word clamping, and storing `lm_norm` in FP16 (`1,017 MB`, $2\times$ smaller) or Johnson–Lindenstrauss `proj_dim=128` FP16 (`63.6 MB`, $32\times$ smaller than `2,034 MB` FP32) lifts single-stream `GRAIL` on Apple Silicon `Qwen3.6-35B-A3B` from $28.1 \to 38.9\text{ tok/s}$ ($88\%$ of `std_minp`'s $44.3\text{ tok/s}$).
+- **Batched `B = 2` `GRAIL-SC` & Batched `B = 4` Continuous Trajectory SMC (`GrailSMCSampler`):** Because single-token decode is memory-bandwidth bound, merging `(pos, neg)` into a single `B = 2` batched cache across `KVCache`, `RotatingKVCache`, and hybrid DeltaNet `ArraysCache` (`make_batched_sc_stepper`) lifts `GRAIL-SC` from $15.6 \to 32.4\text{ tok/s}$ ($2.08\times$ vs `v0.5`, $1.60\times$ vs sequential `v0.7`). Extending the same native `.merge()` / `.filter()` GPU resampling to `B = 4` parallel trajectories (`GrailSMCSampler`, $19.7\text{ tok/s}$) turns GRAIL into a continuous trajectory-level Fisher-Rao particle filter that prunes single-token outlier spikes ($s > 9.5$ nats), discourse clichés, and antithesis in real time.
+- **Syntactic-Opener Anti-Echo (`anti_syntax_echo`) & Clause-Phase Surprisal Wave (`surprisal_wave`):** Optional Fisher-Rao damping of repeated sentence-opener grammatical classes (Determiner, Pronoun, Subordinator, Preposition, Adverb) over a $5$-sentence window, plus an optional clause-start exploration wave motivated by Step 93's $+0.97$-nat human clause-opener peak (kept opt-in at `0.0` by default to prevent overheating already-expressive raw-document streams).
 
 ---
 
@@ -164,6 +169,37 @@ Paired with unaligned prose weights (`Artaud v3` / `v3-tech-RL130`), `GRAIL` sus
 - `Artaud v3` + `GRAIL` (`long_lit_2`, $1{,}098\text{w}$): **4/4 local sweep** (`Mesmer 47.3% H / Desklib 0.1% / TMR 1.4% / ModB 1.6% / Slop 1.000`) and **`100% HUMAN` on live Pangram 4.1**.
 - `Artaud v3` + `GRAIL` (`long_lit_1`, $1{,}075\text{w}$): **`96% HUMAN` on live Pangram 4.1** (Step 64: `91.9%` `Mesmer HUMAN`).
 - `Artaud v3-tech-RL130` + `GRAIL` (`real_tech_1`, $889\text{w}$, Step 86): **4/4 held-out technical sweep** (`Mesmer 54.8% H / Desklib 0.5% / TMR0 3.1% / ModB0 1.7% / Slop 1.000 / anti 0`).
+- **100% Stock `Qwen3.6-35B-A3B` (`0 MB` extra weights, Step 92):** `GRAIL-SC v0.7` (`anti_syntax_echo=1.0, surprisal_wave=0.8`) achieved a **4/4 all-architecture stock sweep** on `raw_lit_boredom` (`Mesmer 95.8% H / Desklib 8.1% / TMR0 3.5% / ModB0 1.5% / anti 0 / Slop 1.000`), while Batched `B=2` `GRAIL-SC v0.7` in clean chat mode (`26.0 tok/s`) swept `Desklib 2.0% / TMR0 2.0% / ModB0 1.6% / anti 0 / Slop 1.000`.
+
+### 6.5 Throughput & 9-Sampler Head-to-Head vs. Published Baselines (Steps 92 & 94)
+
+![GRAIL v0.7 Throughput and Memory Optimization](../assets/v07_speed_and_memory.svg)
+
+![Step 94 9-Sampler Head-to-Head](../assets/baseline_head_to_head.svg)
+
+Evaluating $9$ decoding algorithms on identical stock `Qwen3.6-35B-A3B` weights (`0 MB` extra weights) across $4$ prompts ($2$ technical, $2$ literary) alongside blind $1\text{–}10$ Accuracy / Coherence / Naturalness ratings from an independent model family (`Gemma-4-12B-it`):
+
+| Sampler | Mesmer P(H) Mean (Peak) | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho | Anti (4) | Judge Acc / Coh / Nat |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `min_p` (Nguyen et al. 2024) | 0.0% (0.0%) | 99.5% | 71.3% | 74.7% | 0.0% | 0.284 | 3 | 9.0 / 10.0 / 8.5 |
+| `top_p` (Holtzman et al. 2020) | 0.0% (0.0%) | 99.7% | 95.2% | 75.2% | 1.2% | 0.348 | 2 | 9.5 / 9.5 / 9.2 |
+| `DRY` (Repetition Penalty) | 0.0% (0.0%) | 94.3% | 71.6% | 50.4% | 0.0% | 0.309 | 3 | 7.5 / 9.2 / 7.8 |
+| `Typical` (Meister et al. 2023) | 3.5% (14.0%) | 62.8% | 58.6% | 74.7% | 4.1% | 0.283 | 0 | 9.0 / 9.8 / 8.5 |
+| `XTC` (Standalone) | 17.0% (67.9%) | 80.8% | 74.7% | 74.3% | 6.7% | 0.239 | 0 | 7.8 / 8.8 / 7.8 |
+| `Eta` (Hewitt et al. 2022) | 18.9% (70.8%) | 73.6% | 65.5% | 3.3% | 12.7% | 0.242 | 0 | 8.0 / 9.0 / 8.8 |
+| **`GRAIL v0.7`** (Single-Stream) | 7.8% (30.5%) | **29.0%** | **36.7%** | 41.3% | 17.1% | 0.231 | **0** | 6.0 / 5.2 / 5.2 |
+| **`GRAIL-SC v0.7`** (Batched `B=2`) | 5.6% (21.9%) | **7.5%** | **2.6%** | **1.7%** | **18.0%** | **0.222** | **0** | 6.8 / 6.0 / 6.2 |
+| **`GRAIL-SMC v0.7`** (Batched `B=4`) | **22.6% (87.3%)** | 50.6% | 70.3% | 43.5% | 16.4% | 0.257 | **0** | **7.8 / 7.2 / 7.0** |
+
+Two complementary trade-offs emerge clearly: (1) `GRAIL-SC v0.7` (`B=2`, `32.4 tok/s`) reduces `Desklib` $8\times\text{–}13\times$ and `TMR0` $22\times\text{–}36\times$ below every published baseline while matching published human books' $>5$-nat tail ($18.0\%$ vs. $18.3\%$) and maintaining `0` antithesis; (2) adding Batched `B=4` trajectory-level SMC (`GRAIL-SMC`) prunes single-token outlier spikes ($s > 9.5$ nats), recovering $+1.8$ Accuracy ($6.0 \to 7.8$, beating `DRY` and tying `XTC`) and $+2.0$ Coherence ($5.2 \to 7.2$) over single-stream `GRAIL` while achieving the #1 `Mesmer-9B` mean ($22.6\%$) and technical peak ($87.3\%$ HUMAN on `tech_btrees`) across all $9$ samplers.
+
+### 6.6 Mechanistic Diagnostics: Layer-35 Law-5 Collapse & Clause-Start Wave (Step 93)
+
+![Layer 35 Law 5 Collapse and Clause-Start Surprisal Wave](../assets/layer_collapse_and_surprisal_wave.svg)
+
+1. **Exact Layer of Chat-Role Collapse (`Qwen3-4B-Instruct`, 36 layers):** Projecting hidden states through `norm + lm_head` at layers $L \in \{12, 18, 22, 26, 28, 30, 32, 34, 35\}$ reveals that up through Layer 32 ($89\%$ depth), `chat_assistant` still retains rich lexical entropy ($H = 2.74$, $>5$-nat mass $= 13.89\%$ vs. $8.58\%$ for `raw_doc`). Then the **final two layers ($L = 32 \to 35$)** collapse chat entropy $18\times$ ($2.74 \to 0.15$) and crush $>5$-nat tail mass **$50\times$** ($13.89\% \to 0.28\%$), while `raw_doc` finishes at $16.26\%$ ($58\times$ higher).
+2. **Clause-Position Surprisal Wave:** Pre-2020 human technical essays ($n = 8$) exhibit a **$+0.97$-nat peak at clause starts** (`start_0_2 = 3.69` vs. `mid_3_8 = 2.72`, `late_9p = 2.76`). Stock `GRAIL-SC` matches pre-2020 human mean ($2.92$ vs. $2.88$), std ($3.16$ vs. $3.10$), and $>5$-nat rate ($22.6\%$ vs. $22.2\%$) within $1.1\%$, while `std_minp` stays $\approx 0.8\text{–}1.0$ nats too flat across all clause positions.
+3. **Single-Stream Layer-Contrastive Probe (`GRAIL-DoLa`, Negative/Mixed Finding):** Contrasting final vs. premature layer logits ($\log P_L - \log P_{L-6}$) at `B = 1` improved `Qwen3-4B` technical prose (`Mesmer 0% → 6.4%`, `ModB0 99.1% → 8.9%`) but degraded literary prose (`Desklib 66.0% → 92.4%`), while reverse subtraction degraded both—confirming batched `B = 2` prompt-frame self-contrast (`GRAIL-SC`) as the more reliable general mechanism.
 
 ---
 
@@ -173,7 +209,7 @@ A central scientific finding of this work is what pure logit-space sampling **ca
 
 1. **Law 5 (Chat-Role Support Collapse):** In Step 20, even exact token-level Bayesian inversion guided directly by `Mesmer-9B` across $192$ forks in $184$ words left an untuned chat model at $0.0\%$ human because chat-role conditioning crushes human-syntax support to $\approx 0$ ($0 \times \infty = 0$). In Step 89, clean chat mode (`enable_thinking=False`) swept all three encoder detectors on stock `Qwen3.6` and `Gemma-4`, yet `Mesmer-9B` stayed at $0.0\%$ until chat-role framing was stripped (`auto_document_frame` $\to 19.1\%$ mean; $81.7\%$ technical / $97.1\%$ literary peak `Mesmer`).
 2. **2026 Synthetic Pretraining Saturation (Step 85):** Evaluating a raw, zero-RLHF 2026 base model (`gemma-4-12B`) on a systems topic still spontaneously yielded *"In this blog post, we'll explore... Conclusion... FAQ Section"* ($0.0\%$ `Mesmer`, $99.6\%$ `Desklib`). Once synthetic 2023–2026 explainers saturate pretraining itself, no zero-weight reweighting of the support can synthesize absent pre-2020 prose distributions; restoring full 4/4 detector clearance on technical essays then requires weight-level restoration (`Artaud v3-tech-RL130`), which `GRAIL` amplifies cleanly.
-3. **Dual-Stream Throughput:** `GRAIL-SC` evaluates two contexts per step ($\approx 14\text{–}20$ tok/s vs. $26\text{–}60$ tok/s for single-stream `GRAIL`), though both streams can be batched as `B = 2` on GPUs with minor latency overhead.
+3. **Dual-Stream & SMC Throughput:** With `v0.7.0`'s batched `B = 2` cache merging (`make_batched_sc_stepper`), `GRAIL-SC` reaches $32.4\text{ tok/s}$ on Apple Silicon `Qwen3.6-35B-A3B` ($2.08\times$ vs. sequential `v0.5`, $73\%$ of `std_minp`), while `B = 4` `GRAIL-SMC` runs at $19.7\text{ tok/s}$ for four live trajectories.
 
 ---
 

@@ -31,6 +31,7 @@ from .common import (
     ANTITHESIS_RE,
     ANTITHESIS_SEMI_PIVOTS,
     NEGATION_TRIGGERS,
+    OPENER_WORD_TO_CLASS,
     GrailConfig,
 )  # noqa: F401 — unified config shared with PyTorch backend
 
@@ -101,38 +102,55 @@ def riemann_compose(
     deltas: list[tuple[mx.array, float, bool]],
     kl_budget: float = 0.30,
 ) -> mx.array:
-    """Fisher-Rao Gram-Schmidt orthogonalized composition inside an exact 2nd-order KL trust region."""
+    """Branchless Fisher-Rao Gram-Schmidt orthogonalized composition inside an exact 2nd-order KL trust region.
+
+    Uses pure GPU `mx.where` gating (zero `.item()` host sync barriers) and preserves `-inf` masks without `NaN`.
+    """
+    finite = mx.isfinite(z_base)
+    z_safe = mx.where(finite, z_base, 0.0)
     lp = z_base - mx.logsumexp(z_base)
-    p = mx.exp(lp)
+    p = mx.where(finite, mx.exp(lp), 0.0)
     p = p / mx.maximum(mx.sum(p), 1e-12)
 
-    z_cent = _fisher_center(p, z_base)
+    z_cent = _fisher_center(p, z_safe)
     z_var = _fisher_cov(p, z_cent, z_cent)
+    z_var_ok = z_var > 1e-6
     basis: list[tuple[mx.array, mx.array]] = []
     total = mx.zeros_like(z_base)
 
     for raw_d, weight, orth_to_z in deltas:
         if weight == 0.0:
             continue
-        d = _fisher_center(p, raw_d)
-        if orth_to_z and float(z_var.item()) > 1e-6:
-            d = d - (_fisher_cov(p, d, z_cent) / mx.maximum(z_var, 1e-6)) * z_cent
+        d = _fisher_center(p, mx.where(finite, raw_d, 0.0))
+        if orth_to_z:
+            proj_z = (_fisher_cov(p, d, z_cent) / mx.maximum(z_var, 1e-6)) * z_cent
+            d = mx.where(z_var_ok, d - proj_z, d)
         for bv, bvar in basis:
-            d = d - (_fisher_cov(p, d, bv) / mx.maximum(bvar, 1e-6)) * bv
+            d = d - (_fisher_cov(p, d, bv) / bvar) * bv
         d = _fisher_center(p, d)
         dvar = _fisher_cov(p, d, d)
-        if float(mx.sqrt(mx.maximum(dvar, 0.0)).item()) > 1e-5:
-            basis.append((d, dvar))
-            total = total + weight * d
+        active = dvar > 1e-10
+        d_eff = mx.where(active, d, 0.0)
+        basis.append((d_eff, mx.where(active, dvar, 1.0)))
+        total = total + weight * d_eff
 
     tot_norm = mx.sqrt(mx.maximum(_fisher_cov(p, total, total), 0.0))
     max_rad = math.sqrt(max(1e-6, 2.0 * kl_budget))
     clip_scale = mx.minimum(1.0, max_rad / mx.maximum(tot_norm, 1e-6))
-    return z_base + clip_scale * total
+    return mx.where(finite, z_base + clip_scale * total, z_base)
 
 
-def dequant_lm_head_norm(lm_head) -> mx.array:
-    """Return L2-normalized fp32 unembedding rows [V, D] for any quantized or fp MLX linear head."""
+def dequant_lm_head_norm(
+    lm_head,
+    dtype: Any = mx.float16,
+    proj_dim: int | None = None,
+    seed: int = 0,
+) -> mx.array:
+    """Return L2-normalized unembedding rows [V, D] (or [V, proj_dim]) for any MLX linear head.
+
+    Defaults to float16 (2x smaller memory footprint and 2x faster gather/matmul vs fp32).
+    Passing `proj_dim=128` applies a deterministic Johnson-Lindenstrauss projection (~60 MB for 248k vocab).
+    """
     if hasattr(lm_head, "scales") and lm_head.scales is not None:
         w = mx.dequantize(
             lm_head.weight, lm_head.scales, lm_head.biases,
@@ -140,7 +158,13 @@ def dequant_lm_head_norm(lm_head) -> mx.array:
         ).astype(mx.float32)
     else:
         w = lm_head.weight.astype(mx.float32)
-    wn = w / mx.sqrt(mx.sum(w * w, axis=-1, keepdims=True) + 1e-8)
+    if proj_dim is not None and 0 < int(proj_dim) < int(w.shape[1]):
+        rng = np.random.default_rng(seed)
+        r_mat = mx.array(
+            (rng.standard_normal((int(w.shape[1]), int(proj_dim))) / math.sqrt(int(proj_dim))).astype(np.float32)
+        )
+        w = w @ r_mat
+    wn = (w / mx.sqrt(mx.sum(w * w, axis=-1, keepdims=True) + 1e-8)).astype(dtype)
     mx.eval(wn)
     return wn
 
@@ -200,7 +224,7 @@ def _decode_vocab_piece(piece: str, is_byte_bpe: bool) -> tuple[str, bool]:
 
 
 class GrailSampler:
-    """Clean, model-agnostic GRAIL v0.5 sampler."""
+    """Clean, model-agnostic GRAIL v0.7 sampler."""
 
     def __init__(self, tok, lm_norm: mx.array, eos_ids: set[int], ban_ids: set[int] | None = None):
         self.tok = tok
@@ -228,6 +252,8 @@ class GrailSampler:
         anti_semi = np.zeros(V, dtype=bool)
         anti_comma = np.zeros(V, dtype=bool)
         semi_punct = np.zeros(V, dtype=bool)
+        opener_cls = np.zeros(V, dtype=np.int32)
+        piece_by_tid: list[str] = [""] * V
         exempt_set: set[int] = set()
         stem_by_tid: dict[int, str] = {}
         stem5_by_tid: dict[int, str] = {}
@@ -238,6 +264,7 @@ class GrailSampler:
             if tid < 0 or tid >= V:
                 continue
             raw, is_nl = _decode_vocab_piece(piece, is_byte_bpe)
+            piece_by_tid[int(tid)] = raw
             clean = raw.strip().lower()
             if not raw:
                 ws[tid] = True
@@ -263,6 +290,9 @@ class GrailSampler:
                 stem_by_tid[int(tid)] = clean
                 if len(clean) >= 5 and clean not in FUNC_WORDS:
                     stem5_by_tid[int(tid)] = clean[:5]
+                oc = OPENER_WORD_TO_CLASS.get(clean, 0)
+                if oc > 0:
+                    opener_cls[tid] = oc
             if clean in DISCOURSE_CLICHE_STARTERS:
                 disc[tid] = True
             if raw in (".", "!", "?", '."', ".”"):
@@ -306,6 +336,8 @@ class GrailSampler:
         self.anti_semi_mask = mx.array(anti_semi)
         self.anti_comma_mask = mx.array(anti_comma)
         self.semi_punct_mask = mx.array(semi_punct)
+        self.opener_cls_by_tid = opener_cls
+        self.piece_by_tid = piece_by_tid
         ban_arr = np.zeros(V, dtype=bool)
         for bid in self.ban_ids:
             if 0 <= bid < V:
@@ -377,6 +409,11 @@ class GrailSampler:
             "sent_lens": [],
             "recent_content": [],
             "recent_stems": [],
+            "tok_cnt_64": {},
+            "stem_cnt_64": {},
+            "stale_tok_cnt": {},
+            "stale_stem_cnt": {},
+            "recent_openers": [],
             "ema_fast": None,
             "ema_slow": None,
             "cur_sent_vec_sum": None,
@@ -405,6 +442,11 @@ class GrailSampler:
             "sent_lens": list(st["sent_lens"]),
             "recent_content": list(st["recent_content"]),
             "recent_stems": list(st["recent_stems"]),
+            "tok_cnt_64": dict(st["tok_cnt_64"]),
+            "stem_cnt_64": dict(st["stem_cnt_64"]),
+            "stale_tok_cnt": dict(st["stale_tok_cnt"]),
+            "stale_stem_cnt": dict(st["stale_stem_cnt"]),
+            "recent_openers": list(st["recent_openers"]),
             "ema_fast": st["ema_fast"],
             "ema_slow": st["ema_slow"],
             "cur_sent_vec_sum": None,
@@ -430,7 +472,7 @@ class GrailSampler:
         prompt_stems: set[str] | None = None,
         copy_trigrams: dict[tuple[int, int], set[int]] | None = None,
     ) -> tuple[int, float]:
-        lse_base = float(mx.logsumexp(z).item())
+        lse_base_mx = mx.logsumexp(z)
         z_mod = mx.where(self.ban_mask, -mx.inf, z) if self.ban_mask is not None else z
         if prompt_is_latin:
             z_mod = mx.where(self.non_latin_mask, z_mod - 12.0, z_mod)
@@ -449,41 +491,49 @@ class GrailSampler:
 
         lp_k = cand_vals - mx.logsumexp(cand_vals)
         p_k = mx.exp(lp_k)
-        H = float(-mx.sum(p_k * lp_k).item())
-        V = float(mx.sum(p_k * ((-lp_k - H) ** 2)).item())
-        ws_mass = float(mx.sum(mx.where(self.ws_mask[cand_ids], p_k, 0.0)).item())
-        top1_is_ws = bool(self.ws_mask[cand_ids[0]].item())
+        H_mx = -mx.sum(p_k * lp_k)
+        V_mx = mx.sum(p_k * ((-lp_k - H_mx) ** 2))
+        ws_mass_mx = mx.sum(mx.where(self.ws_mask[cand_ids], p_k, 0.0))
+        top1_ws_mx = self.ws_mask[cand_ids[0]]
 
-        # 1. Word-Boundary vs. Subword-Continuation Tail Split (strictly mid-word!)
+        # ONE batched Metal eval for all step-1 scalars + top-K indices/probs (eliminates 6 separate GPU stalls)
+        mx.eval(lse_base_mx, H_mx, V_mx, ws_mass_mx, top1_ws_mx, cand_ids, p_k)
+        lse_base = float(lse_base_mx.item())
+        H = float(H_mx.item())
+        V = float(V_mx.item())
+        ws_mass = float(ws_mass_mx.item())
+        top1_is_ws = bool(top1_ws_mx.item())
+
+        # 1. Word-Boundary vs. Subword-Continuation Tail Split (strictly mid-word, top-96 fast path!)
         if cfg.use_subword_split and (not top1_is_ws) and ws_mass < 0.20:
             state["sub_clamps"] += 1
-            top_m = mx.max(z_mod)
-            keep = (z_mod >= (top_m + math.log(0.02))) & (~self.nl_mask)
-            if not bool(mx.any(keep).item()):
-                keep = z_mod == top_m
-            nxt = int(mx.random.categorical(mx.where(keep, z_mod, -mx.inf) / 0.72).item())
-            return nxt, lse_base - float(z[nxt].item())
+            keep_k = (cand_vals >= (cand_vals[0] + math.log(0.02))) & (~self.nl_mask[cand_ids])
+            keep_k = mx.where(mx.any(keep_k), keep_k, self.idx_6[0] == mx.arange(int(cand_ids.shape[0]), dtype=mx.int32))
+            idx_nxt = mx.random.categorical(mx.where(keep_k, cand_vals, -mx.inf) / 0.72)
+            nxt_mx = cand_ids[idx_nxt]
+            z_nxt_mx = z[nxt_mx]
+            mx.eval(nxt_mx, z_nxt_mx)
+            return int(nxt_mx.item()), lse_base - float(z_nxt_mx.item())
 
-        # Ban hyphen-break newlines ("lau-\n\nboys"), micro-paragraph newlines, AND OCR hyphen-space breaks ("rar- est")
+        # Accumulate active pre-Riemann syntax guards (avoids redundant cand_vals re-gathers)
+        guards_touched = False
         if (not cfg.allow_poetry) and (
             state["prev_ends_hyphen"] or (cfg.min_para_words > 0 and 0 < state["cur_para_words"] < cfg.min_para_words)
         ):
             z_mod = mx.where(self.nl_mask, z_mod - 10.0, z_mod)
-            cand_vals = z_mod[cand_ids]
+            guards_touched = True
         if state["prev_alpha_hyphen"]:
             z_mod = mx.where(self.lead_sp_mask, z_mod - 6.0, z_mod)
-            cand_vals = z_mod[cand_ids]
-        # Gentle em-dash cooldown (prevents LLM em-dash spam while preserving occasional natural dashes)
+            guards_touched = True
         if cfg.use_emdash_cooldown and state["emdash_cool"] > 0:
             z_mod = mx.where(self.emdash_mask, z_mod - 1.8, z_mod)
-            cand_vals = z_mod[cand_ids]
+            guards_touched = True
 
         # Glued-word spacing guard ("Thegarageis")
         if cfg.use_subword_split and state["prev_ends_alpha"] and ws_mass >= 0.45:
-            lp_full = z_mod - lse_base
-            spurious_glue = self.aj_mask & (lp_full < math.log(0.025))
+            spurious_glue = self.aj_mask & ((z_mod - lse_base) < math.log(0.025))
             z_mod = mx.where(spurious_glue, z_mod - 8.0, z_mod)
-            cand_vals = z_mod[cand_ids]
+            guards_touched = True
 
         # 4a. Closed-Loop 64-Token Homeostatic Surprisal Thermostat + Two-Sided Goldilocks Band
         thermo_gain = 1.0
@@ -491,13 +541,13 @@ class GrailSampler:
         flat_escape = False
         s_bar = 2.60
         r5_bar = 0.15
-        has_win16 = len(state["surp_win"]) >= 16
+        sw = state["surp_win"]
+        has_win16 = len(sw) >= 16
         if has_win16:
-            s_bar = float(np.mean(state["surp_win"]))
-            r5_bar = float(np.mean([x > 5.0 for x in state["surp_win"]]))
-        if allow_thermostat and len(state["surp_win"]) >= 24:
-            if len(state["surp_win"]) >= 48 and (r5_bar < 0.06 or s_bar < 1.75):
-                # Escapes true flat CS-textbook valleys (e.g. >5n = 1.7%) without overheating literary prose!
+            s_bar = sum(sw) / len(sw)
+            r5_bar = sum(1 for x in sw if x > 5.0) / len(sw)
+        if allow_thermostat and len(sw) >= 24:
+            if len(sw) >= 48 and (r5_bar < 0.06 or s_bar < 1.75):
                 flat_escape = True
                 thermo_gain = 1.45
                 eff_temp = 1.05
@@ -507,7 +557,6 @@ class GrailSampler:
             elif s_bar > 3.25 or r5_bar > 0.195:
                 thermo_gain = 0.25
                 eff_temp = 1.00
-            # Two-Sided Goldilocks Thermostat (locks s into [2.20, 2.65] cleanly!)
             if cfg.flat_temp_boost > 0.0 and s_bar < 2.15:
                 deficit = min(1.0, max(0.0, (2.15 - s_bar) / 1.15))
                 eff_temp = max(eff_temp, 1.00 + cfg.flat_temp_boost * deficit)
@@ -518,6 +567,11 @@ class GrailSampler:
 
         stream_flat = has_win16 and (r5_bar < 0.135 or s_bar < 2.35)
         at_clause_pivot = (state["sent_tok_pos"] <= 5) or (state["clause_tok_pos"] <= 2)
+        if cfg.surprisal_wave > 0.0:
+            if at_clause_pivot:
+                eff_temp = max(0.84, eff_temp + 0.09 * cfg.surprisal_wave)
+            elif not stream_flat:
+                eff_temp = max(0.84, eff_temp - 0.04 * cfg.surprisal_wave)
         allow_cliff_xtc = cfg.use_cliff_xtc and ((not cfg.adaptive_cliff_xtc) or stream_flat)
         allow_xtc_here = allow_cliff_xtc and ((not cfg.clause_phase_split) or at_clause_pivot)
 
@@ -526,18 +580,21 @@ class GrailSampler:
         # 4b. Sentence-Start Discourse-Cliché Firewall + Stateful Anti-Antithesis Pivot Guard
         if state["sent_tok_pos"] <= 1 and not in_quotes:
             z_mod = mx.where(self.disc_mask, z_mod - 1.9, z_mod)
-            cand_vals = z_mod[cand_ids]
+            guards_touched = True
         if cfg.anti_antithesis > 0.0 and not in_quotes:
             neg_age = state["neg_sent_age"]
             if state["prev_was_neg"]:
                 z_mod = mx.where(self.anti_hedge_mask, z_mod - 2.0 * cfg.anti_antithesis, z_mod)
+                guards_touched = True
             if 1 <= neg_age <= 22 and state["just_semi_pivot"]:
                 z_mod = mx.where(self.anti_semi_mask, z_mod - 2.6 * cfg.anti_antithesis, z_mod)
+                guards_touched = True
             elif 1 <= neg_age <= 18 and state["just_comma_pivot"]:
                 z_mod = mx.where(self.anti_comma_mask, z_mod - 2.2 * cfg.anti_antithesis, z_mod)
+                guards_touched = True
             elif 1 <= neg_age <= 14:
                 z_mod = mx.where(self.semi_punct_mask, z_mod - 1.1 * cfg.anti_antithesis, z_mod)
-            cand_vals = z_mod[cand_ids]
+                guards_touched = True
 
         # 4c. Gentle Cadence-Phase Breathing + Optional Hypotactic Clause-Depth Support
         if not in_quotes and state["cur_sent_words"] >= 5:
@@ -546,18 +603,20 @@ class GrailSampler:
             if cfg.hypotactic_cadence and csw <= 15 and ((not recent_lens) or recent_lens[-1] <= 20):
                 z_mod = mx.where(self.send_mask, z_mod - 0.80, z_mod)
                 z_mod = mx.where(self.cext_mask, z_mod + 0.30, z_mod)
-                cand_vals = z_mod[cand_ids]
+                guards_touched = True
             elif len(recent_lens) == 2 and all(l >= 22 for l in recent_lens) and 8 <= csw <= 15:
                 z_mod = mx.where(self.send_mask, z_mod + 0.55, z_mod)
-                cand_vals = z_mod[cand_ids]
+                guards_touched = True
             elif len(recent_lens) == 2 and all(l <= 13 for l in recent_lens) and csw <= 14:
                 z_mod = mx.where(self.send_mask, z_mod - 0.50, z_mod)
                 z_mod = mx.where(self.cext_mask, z_mod + 0.25, z_mod)
-                cand_vals = z_mod[cand_ids]
+                guards_touched = True
 
+        if guards_touched:
+            cand_vals = z_mod[cand_ids]
         cand_orig = cand_vals
 
-        # 2a. Self-Adaptive Split-Support Cliff-Flip on top-6 head (active only when flat/collapsed!)
+        # 2a. Branchless Self-Adaptive Split-Support Cliff-Flip on top-6 head (zero .item() sync!)
         k_cand = int(cand_ids.shape[0])
         if allow_cliff_xtc and (not in_quotes) and thermo_gain >= 0.5 and k_cand >= 6:
             p0, p1 = p_k[0], p_k[1]
@@ -570,23 +629,24 @@ class GrailSampler:
                 (p0 > 1e-9) & (p1 > 1e-9) & (p0 <= p0_cap) & (~(t0_ex & (p0 > 0.72)))
                 & (r12 >= r12_min) & (r12 <= 0.85) & (m5 >= 0.82)
             )
-            if bool(fire.item()):
-                beta = 0.45 if thermo_gain > 1.1 else 0.52
-                above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
-                hmask6 = mx.cumsum((~above).astype(mx.int32)) == 0
-                z6 = cand_vals[:6]
-                z_h = mx.where(hmask6, z6, -mx.inf)
-                z_hf = mx.where(hmask6, beta * z6, -mx.inf)
-                sh = mx.logsumexp(z_h) - mx.logsumexp(z_hf)
-                z6_new = mx.where(hmask6, beta * z6 + sh, z6)
-                d_cf = mx.concatenate([z6_new - z6, mx.zeros((k_cand - 6,), dtype=mx.float32)])
-                cand_vals = cand_vals + d_cf
+            beta = 0.45 if thermo_gain > 1.1 else 0.52
+            above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
+            hmask6 = (mx.cumsum((~above).astype(mx.int32)) == 0) & mx.isfinite(cand_vals[:6])
+            z6 = cand_vals[:6]
+            z_h = mx.where(hmask6, z6, -mx.inf)
+            z_hf = mx.where(hmask6, beta * z6, -mx.inf)
+            sh = mx.logsumexp(z_h) - mx.logsumexp(z_hf)
+            d6 = mx.where(hmask6, (beta - 1.0) * z6 + sh, 0.0)
+            d_cf = mx.where(fire, mx.concatenate([d6, mx.zeros((k_cand - 6,), dtype=mx.float32)]), 0.0)
+            cand_vals = cand_vals + d_cf
 
-        # 3. Split-Scale Dual-Timescale Nullspace-Repel + Local 48-tok Freq Damping + Stale Echo (Fisher-Rao KL <= 0.30)
-        #    - ema_slow (250-tok) is projected orthogonal to Q_prompt -> essay NEVER forgets prompt topic!
-        #    - ema_fast (15-tok) + local 48-tok log-freq damping are UNPROJECTED -> kills prompt-noun spamming ("boredom" x32, "RLHF" x15)!
+        # 3. Split-Scale Dual-Timescale Nullspace-Repel + O(1) Local/Stale Stem Damping + Syntax Opener Anti-Echo
         tangent_deltas: list[tuple[mx.array, float, bool]] = []
+        cids_list: list[int] | None = None
+        cand_emb_f32: mx.array | None = None
         if cfg.use_stem_anti_echo and (not in_quotes):
+            cand_emb_f32 = self.lm_norm[cand_ids].astype(mx.float32)
+            ex_cand = self.ex_mask[cand_ids]
             for ema_key, lam_base, tau_c, orth_q in (
                 ("ema_fast", 1.25, 0.38, False),
                 ("ema_slow", 0.95, 0.42, True),
@@ -594,101 +654,109 @@ class GrailSampler:
                 u_cur = state[ema_key]
                 if u_cur is not None:
                     u_rep = (u_cur - (q_basis @ (q_basis.T @ u_cur))) if (orth_q and q_basis is not None) else u_cur
-                    un = float(mx.sqrt(mx.sum(u_rep * u_rep) + 1e-8).item())
-                    if un > 0.05:
-                        cos_sim = self.lm_norm[cand_ids] @ (u_rep / un)
-                        d_ns = -mx.where(self.ex_mask[cand_ids], 0.0, mx.maximum(0.0, cos_sim - tau_c))
-                        tangent_deltas.append((d_ns, lam_base * max(0.5, thermo_gain), False))
+                    un = mx.sqrt(mx.sum(u_rep * u_rep) + 1e-8)
+                    u_unit = mx.where(un > 0.05, u_rep / un, 0.0)
+                    cos_sim = cand_emb_f32 @ u_unit
+                    d_ns = -mx.where(ex_cand, 0.0, mx.maximum(0.0, cos_sim - tau_c))
+                    tangent_deltas.append((d_ns, lam_base * max(0.5, thermo_gain), False))
 
             rc = state["recent_content"]
-            rs = state["recent_stems"]
             p_stems = prompt_stems if (cfg.protect_prompt_stems and prompt_stems) else set()
             if len(rc) > 4:
                 cids_list = cand_ids.tolist()
-                # Morphological 5-char stem + exact-token 64-content-token log-frequency damping (UNPROJECTED!)
-                # Domain/prompt stems get a soft budget of 3 natural uses so technical prose never confabulates!
-                win64_t = rc[-64:]
-                cnt_t: dict[int, int] = {}
-                for tid in win64_t:
-                    cnt_t[tid] = cnt_t.get(tid, 0) + 1
-                win64_s = rs[-64:]
-                cnt_s: dict[str, int] = {}
-                for st5 in win64_s:
-                    cnt_s[st5] = cnt_s.get(st5, 0) + 1
-                lf_vals = []
-                for tid in cids_list:
+                cnt_t = state["tok_cnt_64"]
+                cnt_s = state["stem_cnt_64"]
+                lf_vals = [0.0] * k_cand
+                any_lf = False
+                for j, tid in enumerate(cids_list):
                     if tid in self.exempt_set:
-                        lf_vals.append(0.0)
                         continue
                     st5 = self.stem5_by_tid.get(tid)
                     c_val = max(cnt_t.get(tid, 0), cnt_s.get(st5, 0) if st5 else 0)
                     if st5 and st5 in p_stems:
                         c_val = max(0, c_val - 3)
-                    lf_vals.append(-math.log1p(c_val) if c_val > 0 else 0.0)
-                lf_np = np.array(lf_vals, dtype=np.float32)
-                if np.any(lf_np != 0.0):
-                    tangent_deltas.append((mx.array(lf_np), 0.42 * max(0.5, thermo_gain), False))
+                    if c_val > 0:
+                        lf_vals[j] = -math.log1p(c_val)
+                        any_lf = True
+                if any_lf:
+                    tangent_deltas.append((mx.array(lf_vals, dtype=mx.float32), 0.42 * max(0.5, thermo_gain), False))
 
             if len(rc) > 12:
-                stale_t = set(rc[-320:-10])
-                stale_s = set(rs[-320:-10])
-                cids_list = cand_ids.tolist()
-                ep_np = np.array(
-                    [
-                        -1.0
-                        if (
-                            tid not in self.exempt_set
-                            and (self.stem5_by_tid.get(tid) not in p_stems)
-                            and (tid in stale_t or (self.stem5_by_tid.get(tid) in stale_s))
-                        )
-                        else 0.0
-                        for tid in cids_list
-                    ],
-                    dtype=np.float32,
-                )
-                if np.any(ep_np != 0.0):
-                    tangent_deltas.append((mx.array(ep_np), 0.75 * max(0.6, thermo_gain), False))
+                if cids_list is None:
+                    cids_list = cand_ids.tolist()
+                stale_t = state["stale_tok_cnt"]
+                stale_s = state["stale_stem_cnt"]
+                ep_vals = [0.0] * k_cand
+                any_ep = False
+                for j, tid in enumerate(cids_list):
+                    if tid in self.exempt_set:
+                        continue
+                    st5 = self.stem5_by_tid.get(tid)
+                    if st5 in p_stems:
+                        continue
+                    if stale_t.get(tid, 0) > 0 or (st5 is not None and stale_s.get(st5, 0) > 0):
+                        ep_vals[j] = -1.0
+                        any_ep = True
+                if any_ep:
+                    tangent_deltas.append((mx.array(ep_vals, dtype=mx.float32), 0.75 * max(0.6, thermo_gain), False))
 
         if cfg.semantic_velocity and (not in_quotes) and state["sent_tok_pos"] <= 6 and state["prev_sent_vec"] is not None:
-            # Level-2 Semantic-Velocity Steering: repel previous sentence's mean proposition vector at new sentence start!
             psv = state["prev_sent_vec"]
             u_psv = (psv - (q_basis @ (q_basis.T @ psv))) if q_basis is not None else psv
-            psv_n = float(mx.sqrt(mx.sum(u_psv * u_psv) + 1e-8).item())
-            if psv_n > 0.05:
-                cos_psv = self.lm_norm[cand_ids] @ (u_psv / psv_n)
-                d_vel = -mx.where(self.ex_mask[cand_ids], 0.0, mx.maximum(0.0, cos_psv - 0.42))
-                tangent_deltas.append((d_vel, 0.90, False))
+            psv_n = mx.sqrt(mx.sum(u_psv * u_psv) + 1e-8)
+            u_unit = mx.where(psv_n > 0.05, u_psv / psv_n, 0.0)
+            if cand_emb_f32 is None:
+                cand_emb_f32 = self.lm_norm[cand_ids].astype(mx.float32)
+            cos_psv = cand_emb_f32 @ u_unit
+            d_vel = -mx.where(self.ex_mask[cand_ids], 0.0, mx.maximum(0.0, cos_psv - 0.42))
+            tangent_deltas.append((d_vel, 0.90, False))
 
         if cfg.anti_nominalization > 0.0 and (not in_quotes):
             p_stems_nom = prompt_stems or set()
-            cids_list = cand_ids.tolist()
+            if cids_list is None:
+                cids_list = cand_ids.tolist()
             p_list_nom = p_k.tolist()
             p_max_nom = p_list_nom[0] if p_list_nom else 1.0
-            nom_np = np.array(
-                [
-                    -1.0
-                    if (
-                        tid in self.nom_tids
-                        and p_list_nom[j] >= 0.0005 * p_max_nom
-                        and (self.stem5_by_tid.get(tid) not in p_stems_nom)
-                    )
-                    else 0.0
-                    for j, tid in enumerate(cids_list)
-                ],
-                dtype=np.float32,
-            )
-            if np.any(nom_np != 0.0):
-                tangent_deltas.append((mx.array(nom_np), cfg.anti_nominalization, False))
+            nom_vals = [0.0] * k_cand
+            any_nom = False
+            for j, tid in enumerate(cids_list):
+                if (
+                    tid in self.nom_tids
+                    and p_list_nom[j] >= 0.0005 * p_max_nom
+                    and (self.stem5_by_tid.get(tid) not in p_stems_nom)
+                ):
+                    nom_vals[j] = -1.0
+                    any_nom = True
+            if any_nom:
+                tangent_deltas.append((mx.array(nom_vals, dtype=mx.float32), cfg.anti_nominalization, False))
+
+        if cfg.anti_syntax_echo > 0.0 and (not in_quotes) and state["sent_tok_pos"] <= 1 and state["recent_openers"]:
+            if cids_list is None:
+                cids_list = cand_ids.tolist()
+            op_cnts: dict[int, int] = {}
+            for oc in state["recent_openers"][-5:]:
+                op_cnts[oc] = op_cnts.get(oc, 0) + 1
+            syn_vals = [0.0] * k_cand
+            any_syn = False
+            oc_arr = self.opener_cls_by_tid
+            for j, tid in enumerate(cids_list):
+                oc = int(oc_arr[tid])
+                if oc > 0 and oc in op_cnts:
+                    syn_vals[j] = -math.log1p(op_cnts[oc])
+                    any_syn = True
+            if any_syn:
+                tangent_deltas.append((mx.array(syn_vals, dtype=mx.float32), 0.65 * cfg.anti_syntax_echo, False))
 
         if tangent_deltas:
             cand_vals = riemann_compose(cand_vals, tangent_deltas, kl_budget=cfg.kl_budget)
 
-        # 2b. Self-Adaptive / Clause-Phase-Gated PhaVE-XTC (zero random XTC inside technical propositions!)
+        # 2b. Self-Adaptive / Clause-Phase-Gated PhaVE-XTC
         xtc_p = 0.32 * thermo_gain if (allow_xtc_here and thermo_gain >= 0.5) else 0.0
         if xtc_p > 0.0 and not in_quotes and V >= 1.35 and H >= 0.90:
             p2 = mx.exp(cand_vals - mx.logsumexp(cand_vals))
             p2_np = np.array(p2.tolist(), dtype=np.float32)
-            cids_list = cand_ids.tolist()
+            if cids_list is None:
+                cids_list = cand_ids.tolist()
             order2 = np.argsort(-p2_np)
             above = [idx for idx in order2 if p2_np[idx] >= 0.14 and cids_list[idx] not in self.exempt_set]
             if len(above) >= 2 and rng.random() < min(0.50, xtc_p):
@@ -697,16 +765,26 @@ class GrailSampler:
                     dx[idx] = -6.0
                 cand_vals = cand_vals + mx.array(dx)
 
-        # Scatter back into FULL UNCLIPPED vocabulary logits!
+        # Scatter back into FULL UNCLIPPED vocabulary logits and eval (nxt, z[nxt]) together!
         z_mod = z_mod.at[cand_ids].add(cand_vals - cand_orig)
-        nxt = int(mx.random.categorical(z_mod / eff_temp).item())
-        return nxt, lse_base - float(z[nxt].item())
+        nxt_mx = mx.random.categorical(z_mod / eff_temp)
+        z_nxt_mx = z[nxt_mx]
+        mx.eval(nxt_mx, z_nxt_mx)
+        return int(nxt_mx.item()), lse_base - float(z_nxt_mx.item())
 
     def _update_state(self, state: dict[str, Any], nxt: int, surp: float) -> str:
-        piece = self.tok.decode([nxt])
+        piece = self.piece_by_tid[nxt] if 0 <= nxt < self.vocab_size else self.tok.decode([nxt])
         state["surp_win"].append(surp)
         if len(state["surp_win"]) > 64:
             state["surp_win"].pop(0)
+
+        if state["sent_tok_pos"] == 0 and (not state["in_quotes"]) and 0 <= nxt < self.vocab_size:
+            oc = int(self.opener_cls_by_tid[nxt])
+            if oc > 0:
+                ro = state["recent_openers"]
+                ro.append(oc)
+                if len(ro) > 8:
+                    ro.pop(0)
 
         state["prev_ends_alpha"] = bool(piece and piece[-1].isalpha())
         state["prev_ends_hyphen"] = bool(piece and piece.endswith(("-", "–", "—")))
@@ -769,11 +847,56 @@ class GrailSampler:
             state["clause_tok_pos"] = 0
 
         if nxt not in self.exempt_set:
-            state["recent_content"].append(nxt)
+            rc = state["recent_content"]
+            rs = state["recent_stems"]
+            cnt_t = state["tok_cnt_64"]
+            cnt_s = state["stem_cnt_64"]
+            stale_t = state["stale_tok_cnt"]
+            stale_s = state["stale_stem_cnt"]
+
+            rc.append(nxt)
+            cnt_t[nxt] = cnt_t.get(nxt, 0) + 1
+            if len(rc) > 64:
+                old_t = rc[-65]
+                nv = cnt_t.get(old_t, 0) - 1
+                if nv > 0:
+                    cnt_t[old_t] = nv
+                else:
+                    cnt_t.pop(old_t, None)
+            if len(rc) > 10:
+                ent_t = rc[-11]
+                stale_t[ent_t] = stale_t.get(ent_t, 0) + 1
+            if len(rc) > 320:
+                ex_t = rc[-321]
+                nv = stale_t.get(ex_t, 0) - 1
+                if nv > 0:
+                    stale_t[ex_t] = nv
+                else:
+                    stale_t.pop(ex_t, None)
+
             st5 = self.stem5_by_tid.get(int(nxt))
             if st5:
-                state["recent_stems"].append(st5)
-            u_new = self.lm_norm[nxt]
+                rs.append(st5)
+                cnt_s[st5] = cnt_s.get(st5, 0) + 1
+                if len(rs) > 64:
+                    old_s = rs[-65]
+                    nv = cnt_s.get(old_s, 0) - 1
+                    if nv > 0:
+                        cnt_s[old_s] = nv
+                    else:
+                        cnt_s.pop(old_s, None)
+                if len(rs) > 10:
+                    ent_s = rs[-11]
+                    stale_s[ent_s] = stale_s.get(ent_s, 0) + 1
+                if len(rs) > 320:
+                    ex_s = rs[-321]
+                    nv = stale_s.get(ex_s, 0) - 1
+                    if nv > 0:
+                        stale_s[ex_s] = nv
+                    else:
+                        stale_s.pop(ex_s, None)
+
+            u_new = self.lm_norm[nxt].astype(mx.float32)
             state["cur_sent_vec_sum"] = u_new if state["cur_sent_vec_sum"] is None else (state["cur_sent_vec_sum"] + u_new)
             state["cur_sent_vec_cnt"] += 1
             ef, es = state["ema_fast"], state["ema_slow"]
@@ -844,7 +967,7 @@ class GrailSampler:
                 c_ids = [t for t in btoks if 0 <= t < self.vocab_size and t not in self.exempt_set]
                 bvec_np = None
                 if c_ids:
-                    u_b = mx.mean(self.lm_norm[mx.array(c_ids, dtype=mx.int32)], axis=0)
+                    u_b = mx.mean(self.lm_norm[mx.array(c_ids, dtype=mx.int32)].astype(mx.float32), axis=0)
                     u_b = u_b / (mx.sqrt(mx.sum(u_b * u_b)) + 1e-8)
                     mx.eval(u_b)
                     bvec_np = np.array(u_b.tolist(), dtype=np.float32)

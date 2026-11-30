@@ -113,16 +113,28 @@ All excerpts below are **verbatim, unedited** outputs from our benchmark archive
 
 ---
 
-## 6. Clean Chat Mode (`0 MB` Extra Weights) — 3/3 Encoder Sweep & Why `"not X; it is Y"` Happens
+## 6. `v0.7.0` Stock Breakthroughs (`0 MB` Extra Weights): 4/4 Stock Sweep & `26 tok/s` Clean Chat
 
-In standard `enable_thinking=False` chat mode on 100% stock `Qwen3.6-35B-A3B` (`real_tech_2`, *KV-Cache Quantization*, `794` words, Step 89):
+### 6A. First 4/4 All-Architecture Sweep on 100% Stock `Qwen3.6-35B-A3B` (`0 MB` Extra Weights, Step 92)
 
-| Arm | Extra Weights | Words | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `std_minp` (`T=0.8, min_p=0.05`) | `0 MB` | 770 | 43.0 | 90.7% | 1.9% | 98.9% | 0.0% | 0.236 |
-| **`GRAIL-SC`** (`0 MB` extra weights) | **`0 MB`** | 794 | 15.7 | **0.6%** | **1.5%** | **5.8%** | **4.5%** | **0.206** |
+| Arm | Extra Weights | Words | tok/s | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho | anti | Slop |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `std_minp` (`T=0.8, min_p=0.05`) | `0 MB` | 336 | 41.5 | 0.0% | 100.0% | 98.7% | 98.9% | 0.0% | 0.336 | 2 | 1.000 |
+| **`GRAIL-SC v0.7`** (`anti_syntax_echo=1.0, surprisal_wave=0.8`) | **`0 MB`** | 209 | 21.7 | **95.8% HUMAN** | **8.1%** | **3.5%** | **1.5%** | **16.9%** | **0.167** | **0** | **1.000** |
 
-### Why Earlier Chat Samples Had Contrastive `"not X; it is Y"` Formulations (and How `v0.6.0` Fixes Both Causes)
+> Boredom has its therapeutic, creative and epistemological functions. You cannot think, observe and share if you are constantly on the go, running (or scrolling) for the next dopamine hit. You need to give yourself time to be bored. Awkward moments, silence and boredom are crucial.
+> Boredom can help us relieve stress, synchronize our daily rhythms, give space to intuitions and facilitate collaboration. When open to boredom, we can absorb useful information naturally. Here's Kjetil Strømme's take on these themes. He is a professor of psychology at the Norwegian University of Science and Technology. I talked and listened – to the very core of how boredom works. That discussion helped to clear the air and creates space for more thinking. [...]
+
+### 6B. Clean Chat Mode (`enable_thinking=False`, Batched `B=2`, `26.0 tok/s`, Zero Antithesis, Step 92)
+
+| Arm | Extra Weights | Words | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | stEcho | anti | Slop |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `std_minp` (`T=0.8, min_p=0.05`) | `0 MB` | 545 | 36.2 | 45.3% | 1.9% | 98.8% | 0.0% | 0.167 | 1 | 0.705 |
+| **`GRAIL-SC v0.7` Batched `B=2`** | **`0 MB`** | 544 | **26.0** | **2.0%** | **2.0%** | **1.6%** | **6.0%** | **0.129** | **0** | **1.000** |
+
+> When you press a key on your keyboard and expect data to appear on screen, you are triggering a cascade of hardware interactions that render simple abstract complexity comparisons like B-tree versus LSM-tree largely irrelevant to the cold hard truth of nanoseconds. Engineers often invoke Big-O notation to declare that B-trees are faster for random reads because they have a shallow, logarithmic depth, typically five or six levels for a dataset spanning a terabyte. This sounds efficient in a vacuum, but on metal, a B-tree read is a series of jagged, unpredictable memory hunts. Each level of the B-tree node usually resides in a separate page, often pages that are miles apart in physical disk blocks or scattered across the SSD’s flash translation layer. A single sequential query might span five distinct random I/O operations if the pruning factor is low or if the directory pointers in memory are stale. Modern solid-state drives promise fifty microsecond latency for random access, but that number is a best-case scenario under light load. Under contention, as other processes hammer the same memory controller or as garbage collection threads inside the SSD chatter with the host bus interface, that latency doubles or triples. [...]
+
+### Why Earlier Chat Samples Had Contrastive `"not X; it is Y"` Formulations (and How `v0.6.0`–`v0.7.0` Fixed Both Causes)
 
 Testing `Step 89` against `Step 91 / 91b` revealed **two separate causes** of `"is not X; it is Y"` contrastive clichés:
 

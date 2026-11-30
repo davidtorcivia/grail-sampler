@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grail-sampler"
-version = "0.6.0"
+version = "0.7.0"
 description = "Model-agnostic geometric logit-space sampler (GRAIL & GRAIL-SC) for long-horizon LLM prose (0 MB extra weights, 0 hooks)."
 readme = "README.md"
 license = "MIT"

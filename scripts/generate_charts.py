@@ -429,6 +429,234 @@ def make_architecture_svg() -> pathlib.Path:
     return _save_svg("tail_split_architecture.svg", _svg_wrap(w, h, "\n".join(parts)))
 
 
+def make_speed_and_memory_chart() -> pathlib.Path:
+    """Dual-panel chart: Step 92 Qwen3.6-35B-A3B throughput & lm_norm memory footprint."""
+    w, h = 920, 390
+    parts: list[str] = []
+    parts.append(
+        f'  <text x="32" y="36" font-family="{FONT}" font-size="17" font-weight="700" fill="{C_TEXT}">'
+        'GRAIL v0.7 Throughput &amp; Memory Optimization (Apple Silicon, Qwen3.6-35B-A3B)</text>'
+    )
+    parts.append(
+        f'  <text x="32" y="55" font-family="{FONT}" font-size="12" fill="{C_MUTED}">'
+        'Branchless 2-eval Metal hot loop + Batched B=2 GRAIL-SC (2.08x vs v0.5) + JL-128 FP16 unembedding (32x smaller).</text>'
+    )
+
+    # Left panel: horizontal bar chart of tok/s
+    lx, ly, lw, lh = 195, 86, 375, 250
+    parts.append(f'  <text x="32" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">Decode Throughput (tok/s, Higher Better)</text>')
+    for tick in (0, 10, 20, 30, 40, 50):
+        xx = lx + (tick / 50.0) * lw
+        parts.append(f'  <line x1="{xx:.1f}" y1="{ly}" x2="{xx:.1f}" y2="{ly + lh}" stroke="{C_GRID}" stroke-width="1"/>')
+        parts.append(f'  <text x="{xx:.1f}" y="{ly + lh + 16}" text-anchor="middle" font-family="{MONO}" font-size="10" fill="{C_MUTED}">{tick}</text>')
+    parts.append(f'  <line x1="{lx}" y1="{ly}" x2="{lx}" y2="{ly + lh}" stroke="{C_AXIS}" stroke-width="1.2"/>')
+
+    speed_bars = [
+        ("std_minp (baseline)", 44.3, C_MUTED, "100%"),
+        ("GRAIL v0.5 (old)", 28.1, "#93C5FD", "63%"),
+        ("GRAIL v0.7 (FP16 / JL-128)", 38.9, C_TEAL, "88% (+38%)"),
+        ("GRAIL-SC v0.5 (seq)", 15.6, "#FCA5A5", "35%"),
+        ("GRAIL-SC v0.7 (Batched B=2)", 32.4, C_BLUE, "73% (2.08x)"),
+        ("GRAIL-SMC v0.7 (B=4)", 19.7, C_VIOLET, "4 particles"),
+        ("GRAIL-SC-SMC (K=3, B=6)", 18.4, C_AMBER, "6 streams"),
+    ]
+    rh = lh / len(speed_bars)
+    for i, (lbl, val, col, note) in enumerate(speed_bars):
+        cy = ly + i * rh + rh / 2
+        bw = (val / 50.0) * lw
+        parts.append(f'  <text x="{lx - 8}" y="{cy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="10.5" fill="{C_TEXT}">{_esc(lbl)}</text>')
+        parts.append(f'  <rect x="{lx}" y="{cy - 11:.1f}" width="{bw:.1f}" height="22" rx="4" fill="{col}"/>')
+        parts.append(f'  <text x="{lx + bw + 6:.1f}" y="{cy + 4:.1f}" font-family="{MONO}" font-size="10" font-weight="600" fill="{C_TEXT}">{val:.1f}  ({_esc(note)})</text>')
+
+    # Right panel: lm_norm RAM footprint
+    rx, ry, rw, rh_p = 665, 110, 220, 226
+    parts.append(f'  <text x="{rx - 15}" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">lm_norm Footprint (248k vocab)</text>')
+    for tick in (0, 500, 1000, 1500, 2000):
+        yy = ry + rh_p - (tick / 2200.0) * rh_p
+        parts.append(f'  <line x1="{rx}" y1="{yy:.1f}" x2="{rx + rw}" y2="{yy:.1f}" stroke="{C_GRID}" stroke-width="1"/>')
+        parts.append(f'  <text x="{rx - 6}" y="{yy + 3.5:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" fill="{C_MUTED}">{tick}</text>')
+    parts.append(f'  <line x1="{rx}" y1="{ry + rh_p}" x2="{rx + rw}" y2="{ry + rh_p}" stroke="{C_AXIS}" stroke-width="1.2"/>')
+
+    mem_bars = [
+        ("FP32\n(v0.5)", 2034.2, C_CORAL, "2,034 MB"),
+        ("FP16\n(v0.7)", 1017.1, C_BLUE, "1,017 MB\n(2x)"),
+        ("JL-128\nFP16", 63.6, C_TEAL, "63.6 MB\n(32x!)"),
+    ]
+    mw = rw / len(mem_bars)
+    for i, (lbl, mb, col, tag) in enumerate(mem_bars):
+        cx = rx + i * mw + mw / 2
+        bh = max(6.0, (mb / 2200.0) * rh_p)
+        by = ry + rh_p - bh
+        parts.append(f'  <rect x="{cx - 22:.1f}" y="{by:.1f}" width="44" height="{bh:.1f}" rx="4" fill="{col}"/>')
+        for li, tl in enumerate(tag.split("\n")):
+            parts.append(f'  <text x="{cx:.1f}" y="{by - 14 + li * 11 if chr(10) in tag else by - 6:.1f}" text-anchor="middle" font-family="{MONO}" font-size="9.5" font-weight="700" fill="{C_TEXT}">{_esc(tl)}</text>')
+        for li, ll in enumerate(lbl.split("\n")):
+            parts.append(f'  <text x="{cx:.1f}" y="{ry + rh_p + 15 + li * 12:.1f}" text-anchor="middle" font-family="{MONO}" font-size="10" fill="{C_MUTED}">{_esc(ll)}</text>')
+
+    return _save_svg("v07_speed_and_memory.svg", _svg_wrap(w, h, "\n".join(parts)))
+
+
+def make_layer_collapse_and_wave_chart() -> pathlib.Path:
+    """Dual-panel mechanistic chart (Step 93): Layer 34->35 Law-5 collapse + Clause-position surprisal wave."""
+    w, h = 920, 395
+    parts: list[str] = []
+    parts.append(
+        f'  <text x="32" y="36" font-family="{FONT}" font-size="17" font-weight="700" fill="{C_TEXT}">'
+        'Mechanistic Diagnostics (Step 93): Layer-35 Law-5 Collapse &amp; Clause-Start Surprisal Wave</text>'
+    )
+    parts.append(
+        f'  <text x="32" y="55" font-family="{FONT}" font-size="12" fill="{C_MUTED}">'
+        'Left: Chat-role tail mass collapses 50x in the final two layers (L=32→35). Right: Human prose peaks +0.97 nats at clause starts.</text>'
+    )
+
+    # Left panel: Layer probe line chart
+    px, py, pw, ph = 64, 96, 395, 224
+    parts.append(f'  <text x="{px}" y="82" font-family="{FONT}" font-size="12" font-weight="700" fill="{C_TEXT}">Qwen3-4B Tail Mass (&gt;5 nats %) by Layer</text>')
+    for tick in (0, 25, 50, 75, 100):
+        yy = py + ph - (tick / 100.0) * ph
+        parts.append(f'  <line x1="{px}" y1="{yy:.1f}" x2="{px + pw}" y2="{yy:.1f}" stroke="{C_GRID}" stroke-width="1"/>')
+        parts.append(f'  <text x="{px - 8}" y="{yy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" fill="{C_MUTED}">{tick}%</text>')
+    parts.append(f'  <line x1="{px}" y1="{py + ph}" x2="{px + pw}" y2="{py + ph}" stroke="{C_AXIS}" stroke-width="1.2"/>')
+
+    layers = [12, 18, 22, 26, 28, 30, 32, 34, 35]
+    raw_tail = [99.32, 89.22, 67.45, 35.57, 14.11, 5.84, 8.58, 3.19, 16.26]
+    chat_tail = [99.16, 91.13, 76.80, 43.03, 46.63, 19.03, 13.89, 5.19, 0.28]
+
+    def _pts(vals: list[float]) -> str:
+        out = []
+        for i, v in enumerate(vals):
+            xx = px + (i / (len(vals) - 1)) * pw
+            yy = py + ph - (v / 100.0) * ph
+            out.append(f"{xx:.1f},{yy:.1f}")
+        return " ".join(out)
+
+    # Highlight L=32..35 collapse zone
+    x32 = px + (6 / 8) * pw
+    parts.append(f'  <rect x="{x32:.1f}" y="{py}" width="{px + pw - x32:.1f}" height="{ph}" fill="#FEF2F2" opacity="0.85"/>')
+    parts.append(f'  <polyline fill="none" stroke="{C_TEAL}" stroke-width="2.6" points="{_pts(raw_tail)}"/>')
+    parts.append(f'  <polyline fill="none" stroke="{C_CORAL}" stroke-width="2.6" stroke-dasharray="6,3" points="{_pts(chat_tail)}"/>')
+    for i, lyr in enumerate(layers):
+        xx = px + (i / (len(layers) - 1)) * pw
+        y_r = py + ph - (raw_tail[i] / 100.0) * ph
+        y_c = py + ph - (chat_tail[i] / 100.0) * ph
+        parts.append(f'  <circle cx="{xx:.1f}" cy="{y_r:.1f}" r="3.5" fill="{C_TEAL}"/>')
+        parts.append(f'  <circle cx="{xx:.1f}" cy="{y_c:.1f}" r="3.5" fill="{C_CORAL}"/>')
+        parts.append(f'  <text x="{xx:.1f}" y="{py + ph + 16}" text-anchor="middle" font-family="{MONO}" font-size="9.5" fill="{C_MUTED}">L{lyr}</text>')
+
+    parts.append(f'  <text x="{px + pw - 4:.1f}" y="{py + ph - 44:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" font-weight="700" fill="{C_TEAL}">Raw Doc L35: 16.3%</text>')
+    parts.append(f'  <text x="{px + pw - 4:.1f}" y="{py + ph - 10:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" font-weight="700" fill="{C_CORAL}">Chat L35: 0.28% (58x below Raw!)</text>')
+
+    # Right panel: Clause-position surprisal curve
+    rx, ry, rw, rh = 532, 96, 356, 224
+    parts.append(f'  <text x="{rx}" y="82" font-family="{FONT}" font-size="12" font-weight="700" fill="{C_TEXT}">Mean Surprisal (nats) by Clause Position</text>')
+    for tick in (0, 1, 2, 3, 4):
+        yy = ry + rh - (tick / 4.5) * rh
+        parts.append(f'  <line x1="{rx}" y1="{yy:.1f}" x2="{rx + rw}" y2="{yy:.1f}" stroke="{C_GRID}" stroke-width="1"/>')
+        parts.append(f'  <text x="{rx - 8}" y="{yy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="9.5" fill="{C_MUTED}">{tick}.0</text>')
+    parts.append(f'  <line x1="{rx}" y1="{ry + rh}" x2="{rx + rw}" y2="{ry + rh}" stroke="{C_AXIS}" stroke-width="1.2"/>')
+
+    pos_groups = [
+        ("Clause Start\n(tok 0–2)", [3.686, 2.711, 3.091, 4.213]),
+        ("Mid Clause\n(tok 3–8)", [2.718, 1.919, 2.799, 3.584]),
+        ("Late Clause\n(tok 9+)", [2.759, 2.229, 2.915, 3.576]),
+    ]
+    series_cols = [
+        ("Human (pre-2020)", C_TEAL),
+        ("std_minp", C_CORAL),
+        ("GRAIL-SC (stock)", C_BLUE),
+        ("Artaud + GRAIL", C_VIOLET),
+    ]
+    gw = rw / len(pos_groups)
+    bw = 20
+    for gi, (glbl, vals) in enumerate(pos_groups):
+        cx = rx + gi * gw + gw / 2
+        bx0 = cx - (4 * bw + 9) / 2
+        for si, val in enumerate(vals):
+            bh = (val / 4.5) * rh
+            bx = bx0 + si * (bw + 3)
+            by = ry + rh - bh
+            parts.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bw}" height="{bh:.1f}" rx="3" fill="{series_cols[si][1]}"/>')
+            parts.append(f'  <text x="{bx + bw/2:.1f}" y="{by - 4:.1f}" text-anchor="middle" font-family="{MONO}" font-size="8.5" font-weight="600" fill="{C_TEXT}">{val:.2f}</text>')
+        for li, ln in enumerate(glbl.split("\n")):
+            parts.append(f'  <text x="{cx:.1f}" y="{ry + rh + 15 + li * 12}" text-anchor="middle" font-family="{FONT}" font-size="10" fill="{C_MUTED}">{_esc(ln)}</text>')
+
+    # Legend at bottom
+    lx = 64
+    for lbl, col in series_cols:
+        parts.append(f'  <rect x="{lx}" y="366" width="12" height="12" rx="2" fill="{col}"/>')
+        parts.append(f'  <text x="{lx + 18}" y="376" font-family="{FONT}" font-size="11" fill="{C_TEXT}">{_esc(lbl)}</text>')
+        lx += len(lbl) * 6.5 + 34
+
+    return _save_svg("layer_collapse_and_surprisal_wave.svg", _svg_wrap(w, h, "\n".join(parts)))
+
+
+def make_head_to_head_chart() -> pathlib.Path:
+    """Step 94 9-sampler head-to-head comparison on 100% stock Qwen3.6-35B-A3B (0 MB extra weights)."""
+    w, h = 920, 420
+    parts: list[str] = []
+    parts.append(
+        f'  <text x="32" y="36" font-family="{FONT}" font-size="17" font-weight="700" fill="{C_TEXT}">'
+        'Head-to-Head vs. Published Samplers (Step 94, Stock Qwen3.6-35B-A3B, 0 MB Extra Weights)</text>'
+    )
+    parts.append(
+        f'  <text x="32" y="55" font-family="{FONT}" font-size="12" fill="{C_MUTED}">'
+        'Mean across 4 prompts (2 technical + 2 literary). Lower AI% is better; higher Mesmer P(Human)% is better.</text>'
+    )
+
+    legend = [
+        ("Desklib AI% (Lower Better)", C_BLUE),
+        ("TMR0 AI% (Lower Better)", C_AMBER),
+        ("ModB0 AI% (Lower Better)", C_VIOLET),
+        ("Mesmer P(Human)% (Higher Better)", C_TEAL),
+    ]
+    lx = 32
+    for label, col in legend:
+        parts.append(f'  <rect x="{lx}" y="70" width="12" height="12" rx="2" fill="{col}"/>')
+        parts.append(f'  <text x="{lx + 18}" y="80.5" font-family="{FONT}" font-size="11" fill="{C_TEXT}">{_esc(label)}</text>')
+        lx += len(label) * 6.0 + 30
+
+    px, py, pw, ph = 54, 102, 834, 240
+    for tick in (0, 25, 50, 75, 100):
+        yy = py + ph - (tick / 100.0) * ph
+        parts.append(f'  <line x1="{px}" y1="{yy:.1f}" x2="{px + pw}" y2="{yy:.1f}" stroke="{C_GRID}" stroke-width="1"/>')
+        parts.append(f'  <text x="{px - 8}" y="{yy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" fill="{C_MUTED}">{tick}%</text>')
+    parts.append(f'  <line x1="{px}" y1="{py + ph}" x2="{px + pw}" y2="{py + ph}" stroke="{C_AXIS}" stroke-width="1.2"/>')
+
+    # (name, dsk, tmr0, modb0, mes, highlight)
+    arms = [
+        ("min_p", 99.5, 71.3, 74.7, 0.0, False),
+        ("top_p", 99.7, 95.2, 75.2, 0.0, False),
+        ("DRY", 94.3, 71.6, 50.4, 0.0, False),
+        ("Typical", 62.8, 58.6, 74.7, 3.5, False),
+        ("XTC", 80.8, 74.7, 74.3, 17.0, False),
+        ("Eta", 73.6, 65.5, 3.3, 18.9, False),
+        ("GRAIL v0.7", 29.0, 36.7, 41.3, 7.8, True),
+        ("GRAIL-SC*", 7.5, 2.6, 1.7, 5.6, True),
+        ("GRAIL-SMC*", 50.6, 70.3, 43.5, 22.6, True),
+    ]
+    gw = pw / len(arms)
+    bw = 16
+    for idx, (name, dsk, tmr, modb, mes, hi) in enumerate(arms):
+        cx = px + idx * gw + gw / 2
+        if hi:
+            parts.append(f'  <rect x="{cx - gw/2 + 4:.1f}" y="{py}" width="{gw - 8:.1f}" height="{ph}" rx="6" fill="#F0FDFA" opacity="0.75"/>')
+        bx0 = cx - (4 * bw + 6) / 2
+        for bi, (val, col) in enumerate(((dsk, C_BLUE), (tmr, C_AMBER), (modb, C_VIOLET), (mes, C_TEAL))):
+            bh = max(2.0, (val / 100.0) * ph)
+            bx = bx0 + bi * (bw + 2)
+            by = py + ph - bh
+            parts.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bw}" height="{bh:.1f}" rx="2.5" fill="{col}"/>')
+            if val >= 7.0 or (hi and bi < 3) or bi == 3 and val >= 15.0:
+                parts.append(f'  <text x="{bx + bw/2:.1f}" y="{by - 3.5:.1f}" text-anchor="middle" font-family="{MONO}" font-size="8" font-weight="600" fill="{C_TEXT}">{val:.0f}</text>')
+        parts.append(f'  <text x="{cx:.1f}" y="{py + ph + 17}" text-anchor="middle" font-family="{MONO}" font-size="10" font-weight="{"700" if hi else "500"}" fill="{C_TEXT if hi else C_MUTED}">{_esc(name)}</text>')
+
+    parts.append(
+        f'  <text x="32" y="396" font-family="{FONT}" font-size="11" fill="{C_MUTED}">'
+        '* GRAIL-SC (Batched B=2): 7.5% Desklib / 2.6% TMR0 / 1.7% ModB0 (&gt;5n=18.0%, 0 antithesis). GRAIL-SMC (B=4): #1 Mesmer 22.6% mean / 87.3% tech peak, Acc 7.8/10.</text>'
+    )
+    return _save_svg("baseline_head_to_head.svg", _svg_wrap(w, h, "\n".join(parts)))
+
+
 def main() -> None:
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
     files = [
@@ -437,6 +665,9 @@ def main() -> None:
         make_step89_chart(),
         make_ablation_chart(),
         make_goldilocks_chart(),
+        make_speed_and_memory_chart(),
+        make_layer_collapse_and_wave_chart(),
+        make_head_to_head_chart(),
     ]
     for f in files:
         print(f"Generated {f.name} ({f.stat().st_size:,} bytes)")
