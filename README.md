@@ -3,34 +3,34 @@
 **Geometric Riemannian Anti-Echo & Long-Horizon Decoding** — a drop-in, model-agnostic logit-space sampler (`0 MB` extra weights, `0` model hooks) for PyTorch/HuggingFace, Apple Silicon MLX, oMLX, vLLM, llama.cpp, and SGLang.
 
 - **[Technical Paper (`paper/grail_paper.md`)](paper/grail_paper.md)** — Fisher-Rao trust-region math, ablations, cross-family final-layer Law-5 collapse (`Qwen3-4B` `50×` & `Gemma-4-12B-it` `107×`), and 9-sampler + `v0.8` head-to-head.
-- **[Blog Post 1: The Eight Laws of Machine Tells](posts/the_laws_of_machine_tells.md)** — Written by `Artaud v3-tech-RL130` + `GRAIL`.
-- **[Blog Post 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md)** — Written by `Artaud v3-tech-RL130` + `GRAIL`.
-- **[Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md)** — Verbatim `std_minp` vs. `GRAIL` / `GRAIL-SC` outputs beating `Mesmer-9B` and live `Pangram 4.1`.
+- **[Blog Post 1: The Eight Laws of Machine Tells](posts/the_laws_of_machine_tells.md)** — Mechanistic breakdown of tail truncation, self-echo, and Law-5 chat collapse.
+- **[Blog Post 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md)** — Architecture walkthrough and design tradeoffs.
+- **[Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md)** — Verbatim `std_minp` vs. `GRAIL` / `GRAIL-SC` / `GRAIL-SMC` outputs beating `Mesmer-9B`, `Desklib`, `TMR`, and `ModernBERT`.
 - **[Engine Integrations (`examples/`)](examples/README.md)** — HuggingFace, MLX (`GRAIL`, Batched `B=2` `GRAIL-SC`, Batched `B=4` `GRAIL-SMC`), oMLX, vLLM (V0 & V1), llama.cpp (Python & C++), and SGLang.
 
 ![GRAIL & GRAIL-SC Pipeline](assets/tail_split_architecture.svg)
 
 ---
 
-## Headline Results & Selected Verbatim Examples
+## Headline Results & Selected Verbatim Examples (`0 MB` Extra Weights, 100% Stock Open-Weight Models)
 
-### Best Audited Clears (Beating `Mesmer-9B`, `Desklib`, `TMR`, `ModernBERT` & Live `Pangram 4.1`)
+### Best Audited Stock-Model Clears (Beating `Mesmer-9B`, `Desklib`, `TMR`, and `ModernBERT`)
 
-| Model + Sampler | Extra Weights | Domain | Words | Mesmer P(H) | Desklib AI% | TMR AI% | ModB AI% | Live Pangram 4.1 |
-| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Stock `Qwen3.6-35B-A3B` + `std_minp` (baseline) | `0 MB` | Literary | 304 | 0.2% | 99.98% | 98.6% | 98.8% | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC v0.7`** *(4/4 Stock Sweep!)* | **`0 MB`** | Literary | 209 | **95.8% HUMAN** | **8.1%** | **3.5%** | **1.5%** | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC-SMC v0.8`** (`K=3, B=6`) | **`0 MB`** | Literary | 320 | **88.2% HUMAN** | **2.2%** | **15.3%** | **1.6%** | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC v0.8`** *(Chat, `9/9/9` Judge)* | **`0 MB`** | Technical | 589 | 0.0% *(Law 5)* | **4.1%** | **1.8%** | **1.7%** | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SMC` (`B=4`)** | **`0 MB`** | Technical | 330 | **87.3% HUMAN** | **3.5%** | 82.7% | **2.1%** | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC`** | **`0 MB`** | Literary | 313 | **97.1% HUMAN** | **0.1%** | 98.1% | 98.7% | — |
-| **Stock `Qwen3.6-35B-A3B` + `GRAIL-SC` (Chat, `26 tok/s`)** | **`0 MB`** | Technical | 544 | 0.0% *(Law 5)* | **2.0%** | **2.0%** | **1.6%** | — |
-| **`Artaud v3` + `GRAIL`** | Prose-tuned | Literary | **1,098** | **47.3% HUMAN** | **0.1%** | **1.4%** | **1.6%** | **`100% HUMAN`** |
-| **`Artaud v3-tech-RL` + `GRAIL`** | Prose-tuned | Literary | **918** | **99.2% HUMAN** | **0.3%** | **1.6%** | **1.7%** | — |
-| **`Artaud v3-tech-RL` + `GRAIL`** | Prose-tuned | Technical | 157 | **87.4% HUMAN** | **0.5%** | **2.1%** | **1.5%** | — |
-| **`Artaud v3-tech-RL130` + `GRAIL`** | Prose-tuned | Held-Out Tech | **889** | **54.8% HUMAN** | **0.5%** | **3.1%** | **1.7%** | — |
+Every row below runs on **unmodified, publicly downloadable open weights (`0 MB` extra parameters, `0` model hooks)**:
 
-### 1. 100% Stock `Qwen3.6-35B-A3B` (`0 MB` Extra Weights): `0.2% → 97.1%` `Mesmer-9B` HUMAN
+| Stock Open-Weight Model + Sampler | Frame | Domain | Words | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | Blind Judge (Acc/Coh/Nat) |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Qwen3.6-35B-A3B` + `std_minp` *(baseline)* | Raw Doc | Literary | 304 | 0.2% | 99.98% | 98.6% | 98.8% | — |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC`** *(4/4 Stock Sweep!)* | Raw Doc | Literary | 209 | **95.8% HUMAN** | **8.1%** | **3.5%** | **1.5%** | — |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC-SMC v0.8`** (`K=3, B=6`) | Raw Doc | Literary | 320 | **88.2% HUMAN** | **2.2%** | **15.3%** | **1.6%** | **9 / 8 / 8** |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC`** | Raw Doc | Literary | 313 | **97.1% HUMAN** | **0.1%** | 98.1% | 98.7% | — |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SMC`** (`B=4`) | Raw Doc | Technical | 330 | **87.3% HUMAN** | **3.5%** | 82.7% | **2.1%** | 7 / 4 / 6 |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC`** | Raw Doc | Technical | 368 | **81.7% HUMAN** | **11.4%** | — | — | — |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC v0.8`** (`sc_tf95_anchor`) | Chat | Technical | **589** | 0.0% *(Law 5)* | **4.1%** | **1.8%** | **1.7%** | **9 / 9 / 9** |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC v0.8`** (`sc_tf95`) | Chat | Technical | **578** | 0.0% *(Law 5)* | **5.1%** | **1.9%** | **1.6%** | **9 / 10 / 9** |
+| **`Gemma-4-12B-it` + `GRAIL`** (`26.7 tok/s`, single-stream) | Chat | Technical | **750** | 0.0% *(Law 5)* | **7.8%** | **1.5%** | **2.5%** | — |
+
+### 1. Stock `Qwen3.6-35B-A3B` (`0 MB`): `0.2% → 97.1%` `Mesmer-9B` HUMAN
 
 Same stock weights, same prompt (*The Uses of Boredom*, Step 65)—only the sampler changes:
 
@@ -39,21 +39,21 @@ Same stock weights, same prompt (*The Uses of Boredom*, Step 65)—only the samp
 - **`GRAIL-SC` (`0 MB` extra weights — `Mesmer 97.1% HUMAN` | `Desklib 0.1% AI` | `>5n 20.5%`):**
   > *"We fear empty time because we think it wastes us, that standing still quietly is cowardly, a moral failing – if we are not busy than we are deficient. But boredom opens up the imagination. Boredom is the force that drives the filthy child to make mud pie. It's what pulls the teenager away from the noisy house and seduces her by the spotless milk glass of the pond."*
 
-### 2. Long-Horizon 4/4 Detector Sweeps (`918–1,098` Words) & Live `Pangram 4.1: 100% HUMAN`
+### 2. Stock `Qwen3.6-35B-A3B` (`0 MB`): 4/4 Detector Sweep (`Mesmer 88.2%–95.8%`, `anti = 0`)
 
-- **`Artaud v3` + `GRAIL` (`1,098` words — Live Pangram 4.1 `100% HUMAN` | `Mesmer 47.3% H` | `Desklib 0.1%` | `TMR 1.4%` | `ModB 1.6%` | `Slop 1.000` | `anti 0`):**
-  > *"The late Roman orator, better known as a satirist and champion of plain living, once defined drunkenness as a frigid error, intimating that there were many drunks who could go half a bottle of wine at one go without becoming intoxicated. So, too, the use of boredom is underestimated. On idle days her lubricating oil turns tragedy to farce. The drudge who takes up with boredom eventually begins laughing."*
-- **`Artaud v3-tech-RL` + `GRAIL` (`918` words — Peak `Mesmer 99.2% HUMAN` | `Desklib 0.3%` | `TMR0 1.6%` | `ModB0 1.7%` | `Slop 1.000`):**
-  > *"We do not think about boredom, because if we did we would not like the look of it in the eye. Boredom insists on itself in a corner, whispering (if it may be conceived of as speaking in strings of words) that a great, perhaps the greatest, realm of human possibility lies hidden from us."*
+- **`GRAIL-SC` (`anti_syntax_echo`, Step 92 — `Mesmer 95.8% HUMAN` | `Desklib 8.1%` | `TMR0 3.5%` | `ModB0 1.5%` | `anti 0` | `Slop 1.000`):**
+  > *"Boredom has its therapeutic, creative and epistemological functions. You cannot think, observe and share if you are constantly on the go, running (or scrolling) for the next dopamine hit. You need to give yourself time to be bored. Awkward moments, silence and boredom are crucial."*
+- **`GRAIL-SC-SMC v0.8` (`K=3, B=6`, Step 95 — `Mesmer 88.2% HUMAN` | `Desklib 2.2%` | `TMR0 15.3%` | `ModB0 1.6%` | `anti 0` | Blind Judge `9 / 8 / 8`):**
+  > *"Boredom—this iconic mental state of incomprehensible tedium and lachrymose sighing—has in recent years become a political issue. Last fall a New York Times article described how teachers are tempted to plug multimedia into bored students, how political debates monitor boredom in their audiences, and how CEOs spend the gobs of money available on just about anything to distract people from binging on smart phones."*
 
-### 3. Held-Out Technical Systems 4/4 Sweep (`889` Words, Zero Antithesis)
+### 3. Stock `Qwen3.6-35B-A3B` (`0 MB`): 589-Word Chat Technical Essay — 3/3 Encoder Sweep + Blind Judge `9 / 9 / 9`
 
-- **`Artaud v3-tech-RL130` + `GRAIL` (`real_tech_1`, `889` words — `Mesmer 54.8% HUMAN` | `Desklib 0.5%` | `TMR0 3.1%` | `ModB0 1.7%` | `Slop 1.000` | `anti 0`):**
-  > *"Databases are not the right tool for the job of developing your own schema. They were not designed to change frequently at runtime in a rapid fire type of way. They are suited for taking predefined, unchanging records and organizing them in an orderly fashion to allow users to easily find related information. The longer you wait to sort and organize data by key, the harder it becomes to insert and update records."*
+- **`GRAIL-SC v0.8` (`tail_floor_nats=9.5, probe_temp=1.25, neg_refresh_window=96`, Step 95 — `589w` | `Desklib 4.1%` | `TMR0 1.8%` | `ModB0 1.7%` | `stEcho 0.124` | `anti 0` | Blind Judge `9 / 9 / 9`):**
+  > *"When you query a database, the hardware does not care about your algebra. It cares about electrons moving through transistors and magnetic flux switching in platters or charge traps in silicon. To understand why traditional B-trees often beat Log-Structured Merge-trees, specifically for point lookups, you have to look past SQL execution plans and watch how the CPU bus, memory hierarchy, and storage controller tick. A B-tree is a balanced tree where every node lives on disk or RAM, usually in eight-kilobyte or sixteen-kilobyte pages. When you search for a specific key, the engine walks the root down to a leaf. On a hard drive, this is catastrophic."*
 
-*(Compare against stock `Qwen3.6` + `std_minp` on the exact same prompt: `Mesmer 0.0% H` | `Desklib 95.0% AI` | `ModB0 98.8% AI` — opening with `"is not merely a relic of legacy architecture but a testament to..."`)*
+*(Compare against stock `Qwen3.6` + `std_minp` on the same systems topic: `Desklib 95.0% AI` | `ModB0 98.8% AI` | `>5n 0.0%` — opening with `"is not merely a relic of legacy architecture but a testament to..."`)*
 
-See **[`samples/side_by_side_comparisons.md`](samples/side_by_side_comparisons.md)** for full multi-paragraph side-by-side transcripts (including stock `Qwen3.6` `81.7%` Mesmer technical prose and `87.4%` Mesmer autoregressive self-echo prose).
+See **[`samples/side_by_side_comparisons.md`](samples/side_by_side_comparisons.md)** for full multi-paragraph side-by-side transcripts (including stock `Qwen3.6` `81.7%` Mesmer technical prose).
 
 ---
 
@@ -147,7 +147,7 @@ sc.ingest(nxt)
 | Preset | Best For | Key Parameters |
 | :--- | :--- | :--- |
 | `GrailConfig.goldilocks()` | Universal single-stream (technical & literary) | `kl_budget=0.24`, `adaptive_cliff_xtc=True`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5` |
-| `GrailConfig.minimal_goldilocks()` | Already-expressive base or prose-tuned models | `kl_budget=0.16`, `use_cliff_xtc=False`, `flat_temp_boost=0.26`, `hot_temp_cool=0.12`, `tail_floor_nats=9.5` |
+| `GrailConfig.minimal_goldilocks()` | Already-expressive or non-RLHF base models | `kl_budget=0.16`, `use_cliff_xtc=False`, `flat_temp_boost=0.26`, `hot_temp_cool=0.12`, `tail_floor_nats=9.5` |
 | `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5` |
 | `GrailSCConfig.stock_technical()` | Dual-stream self-contrastive stock RLHF prose | `alpha=0.85`, `jsd_tau=0.05`, `probe_temp=1.25`, `neg_refresh_window=96`, `tail_floor_nats=9.5`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6` |
 
@@ -239,7 +239,7 @@ Mean across the exact same 4 raw-doc prompts (2 technical + 2 literary), judged 
 | `Qwen3.6-35B-A3B` | **`GRAIL-SC v0.5`** (dual-stream) | 15.6 | **24.3%** | **2.9%** | **3.9%** | 6.0% | **2.8%** | **4.85** | 0.128 | 0 |
 
 - Standouts (clean chat mode, zero war-story framing): `Qwen3.6` + `GRAIL-SC v0.5` on `real_tech_1` (`798w`) hit **Desklib `4.3%` / TMR0 `1.6%` / ModB0 `1.4%` / Slop `1.000`**; `real_tech_2` (`794w`) hit **`0.6%` / `1.5%` / `5.8%`**; single-stream `Gemma-4` + `GRAIL v0.5` (`26.7 tok/s`) on `real_tech_2` (`750w`) hit **`7.8%` / `1.5%` / `2.5%`**.
-- **Honest limit:** In chat-assistant mode on 2026 stock RLHF models, `GRAIL`/`GRAIL-SC` sweeps all three neural encoders while `Mesmer-9B` remains at `0.0%` due to Law 5 chat-role collapse and synthetic pretraining saturation. Stripping the chat role via `auto_document_frame` lifts stock `Qwen3.6` + `GRAIL-SC` to **`19.1%` mean / `81.7%` technical & `97.1%` literary peak `Mesmer P(H)`**, and running `GrailConfig.goldilocks()` on prose-tuned weights (`Artaud v3` / `RL130`) clears all 4 detectors (**`54.8%–99.2%` `Mesmer P(H)`**, **`100% HUMAN` on live Pangram 4.1 at `1,098` words**).
+- **Honest limit:** In chat-assistant mode on 2026 stock RLHF models, `GRAIL`/`GRAIL-SC` sweeps all three neural encoders (`4.1% / 1.8% / 1.7%` on `589w` technical prose, Judge `9 / 9 / 9`) while `Mesmer-9B` remains at `0.0%` due to Law-5 final-layer chat-role collapse. Stripping the chat role via `auto_document_frame` lifts 100% stock `Qwen3.6` + `GRAIL-SC` / `GRAIL-SMC` to **`14.9%–22.6%` mean / `81.7%–87.3%` technical & `88.2%–97.1%` literary peak `Mesmer P(H)`**.
 
 ### 5. Cross-Architecture Stock LLM Benchmark (Step 65, 138 Essays, Raw Document Framing)
 
@@ -258,11 +258,9 @@ Mean across the exact same 4 raw-doc prompts (2 technical + 2 literary), judged 
 | `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL`** | 6 | 0.2% | **20.5%** | **97.9%** | 99.1% | 16.2% | **0.160** | 0.741 | 29.7 |
 | `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL-SC`** | 6 | **19.1%** | 20.8% | 98.0% | 99.0% | 18.2% | 0.186 | **0.864** | 17.9 |
 
-### 6. Leave-One-Out Ablation & Goldilocks Sweep (Steps 67 & 88)
+### 6. Leave-One-Out Ablation (Step 67)
 
 ![Leave-One-Out Ablation](assets/leave_one_out_ablation.svg)
-
-![Goldilocks Thermostat Sweep](assets/goldilocks_thermostat_sweep.svg)
 
 ---
 
