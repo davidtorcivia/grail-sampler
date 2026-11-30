@@ -16,7 +16,6 @@ from typing import Any
 
 import mlx.core as mx
 from mlx_lm import load as mlx_load
-from mlx_lm.models.cache import make_prompt_cache
 
 from grail_sampler import (
     DEFAULT_NEG_RLHF_SYSTEM,
@@ -27,9 +26,8 @@ from grail_sampler import (
     GrailSMCSampler,
     auto_document_frame,
     dequant_lm_head_norm,
+    make_batched_grail_stepper,
     make_batched_sc_stepper,
-    restore_mlx_cache,
-    snapshot_mlx_cache,
 )
 
 
@@ -63,20 +61,17 @@ def main() -> None:
 
     if args.mode == "grail":
         sampler = GrailSampler(tok, lm_norm, eos_ids)
-        cache = make_prompt_cache(lm)
-
-        def step_fn(t2d: mx.array) -> mx.array:
-            return lm(t2d, cache=cache)[0, -1].astype(mx.float32)
-
+        z0, step_fn, snap_fn, rollback_fn = make_batched_grail_stepper(lm, pos_ids)
         res = sampler.generate(
             pos_ids,
             args.prompt,
             step_fn,
-            lambda: snapshot_mlx_cache(cache),
-            lambda snap, _nd: restore_mlx_cache(cache, snap, _nd),
+            snap_fn,
+            rollback_fn,
             cfg=GrailConfig.goldilocks(),
             seed=args.seed,
             max_new=args.max_tokens,
+            prefilled=z0,
         )
     elif args.mode == "grail-smc":
         base_sampler = GrailSampler(tok, lm_norm, eos_ids)

@@ -65,6 +65,21 @@ ANTITHESIS_RE = re.compile(
     re.I,
 )
 
+# Web-blog, figure-caption, and meta-prompt leakage patterns observed on stock instruct raw-doc runs
+WEB_ARTIFACT_RE = re.compile(
+    r"(?:"
+    r"\bin the (?:above|following|below)\s+(?:animation|illustration|diagram|figure|table|chart|graph|code|example)\b|"
+    r"\bwrite this\s+(?:abstract|essay|paragraph|summary|article)\s+as\s+a\b|"
+    r"\brewrite the above\b|\bexplain this article\b|\blike video script\b|"
+    r"\b(?:key\s+(?:insight|quote|takeaway)|the important takeaway)\s*[:\"]|"
+    r"\bwhat\s+[A-Z][\w\s-]{2,40}\s+looks like\b|"
+    r"\bconclusion\s*!|"
+    r"^\s*(?:\d+\s+the\s+problem\s*:|\*\*)|"
+    r"\bclick here\b|\bsubscribe to\b|\bcomment below\b"
+    r")",
+    re.I,
+)
+
 
 def antithesis_count(text: str) -> int:
     """Count balanced contrastive antithesis clichés ('is not X; it is Y', 'not by X, but by Y', 'no X, only Y')."""
@@ -190,6 +205,9 @@ def auto_document_frame(user_prompt: str, title_hint: str = "", style: str = "es
         if brief and brief.lower() != title.lower():
             return f"# {title}\n\nWorking notes: {brief}\n\n---\n\n"
         return f"# {title}\n\n"
+    if style == "editorial":
+        # Clean print-magazine / journal title frame (zero chat-role tokens, zero parenthetical prompt leaks)
+        return f"{title}\n\n"
     if brief and brief.lower() != title.lower():
         return f"Editorial Notes: {brief}\n\n---\n\n{title}\n\n"
     return f"{title}\n\n"
@@ -264,6 +282,7 @@ class GrailConfig:
     use_cadence: bool = True
     use_thermostat: bool = True
     emdash_cooldown_steps: int = 60
+    colon_semi_cooldown_steps: int = 0  # Cooldown damping excessive ':' / ';' (2.3x higher in AI losses)
     min_para_words: int = 0
     allow_poetry: bool = False
     seed: int = 42
@@ -297,6 +316,7 @@ class GrailConfig:
             anti_antithesis=1.0,
             anti_syntax_echo=0.6,
             tail_floor_nats=9.5,
+            colon_semi_cooldown_steps=28,
             max_fork_surp=2.80,
         )
 
@@ -328,6 +348,7 @@ class GrailConfig:
             anti_antithesis=1.0,
             anti_syntax_echo=0.6,
             tail_floor_nats=9.5,
+            colon_semi_cooldown_steps=28,
             min_para_words=40,
             max_fork_surp=3.10,
         )
@@ -362,6 +383,7 @@ class GrailSCConfig:
     stale_echo_lam: float = 0.55
     use_cliff_flip: bool = False
     emdash_cooldown_steps: int = 60
+    colon_semi_cooldown_steps: int = 0
     allow_poetry: bool = False
     # MLX LLR-Fork lookahead settings (ignored by single-step PyTorch processor)
     use_llr_fork: bool = True
@@ -389,6 +411,7 @@ class GrailSCConfig:
             tail_floor_nats=9.5,
             probe_temp=1.25,
             neg_refresh_window=96,
+            colon_semi_cooldown_steps=28,
             min_para_words=40,
             max_fork_surp=3.15,
             s1_branches=4,

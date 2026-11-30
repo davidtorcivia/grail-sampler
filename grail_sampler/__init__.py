@@ -7,12 +7,13 @@ requiring both backends to be installed.
 """
 from __future__ import annotations
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 from .common import (
     DEFAULT_NEG_RLHF_SYSTEM,
     OPENER_CLASSES,
     OPENER_WORD_TO_CLASS,
+    WEB_ARTIFACT_RE,
     GrailConfig,
     GrailSCConfig,
     antithesis_count,
@@ -27,6 +28,7 @@ __all__ = [
     "DEFAULT_NEG_RLHF_SYSTEM",
     "OPENER_CLASSES",
     "OPENER_WORD_TO_CLASS",
+    "WEB_ARTIFACT_RE",
     "GrailConfig",
     "GrailLogitsProcessor",
     "GrailSCConfig",
@@ -37,6 +39,7 @@ __all__ = [
     "antithesis_count",
     "auto_document_frame",
     "dequant_lm_head_norm",
+    "make_batched_grail_stepper",
     "make_batched_sc_stepper",
     "merge_mlx_caches",
     "restore_mlx_cache",
@@ -52,7 +55,7 @@ def __getattr__(name: str):
     if name in ("GrailLogitsProcessor", "GrailSCLogitsProcessor"):
         from . import torch_processor
         return getattr(torch_processor, name)
-    if name in ("GrailSampler", "dequant_lm_head_norm"):
+    if name in ("GrailSampler", "dequant_lm_head_norm", "make_batched_grail_stepper"):
         from . import mlx_grail
         return getattr(mlx_grail, name)
     if name in ("GrailSCSampler", "make_batched_sc_stepper", "merge_mlx_caches", "snapshot_mlx_cache", "restore_mlx_cache"):

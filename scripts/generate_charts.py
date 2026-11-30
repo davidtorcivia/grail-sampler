@@ -258,29 +258,29 @@ def make_ablation_chart() -> pathlib.Path:
         parts.append(f'  <text x="{lx + bw + 6:.1f}" y="{yy + 17:.1f}" font-family="{MONO}" font-size="10.5" font-weight="600" fill="{C_TEXT}">{val:.1f}%</text>')
         parts.append(f'  <text x="{lx + bw + 48:.1f}" y="{yy + 17:.1f}" font-family="{FONT}" font-size="10" fill="{C_MUTED}">{note}</text>')
 
-    # Right horizontal bars: Artaud v3 Mesmer P(Human)% (higher is better)
-    rx, ry, rw, rh_tot = 625, 102, 235, 235
-    parts.append(f'  <text x="495" y="88" font-family="{FONT}" font-size="13" font-weight="600" fill="{C_TEXT}">Artaud v3 (1,000w) — Mesmer P(Human) (Higher Better)</text>')
+    # Right horizontal bars: Expressive Prose Model Mesmer P(Human)% (higher is better)
+    rx, ry, rw, rh_tot = 600, 102, 165, 235
+    parts.append(f'  <text x="488" y="88" font-family="{FONT}" font-size="13" font-weight="600" fill="{C_TEXT}">Expressive Prose Model (1,000w) — Mesmer P(Human)</text>')
     art_rows = [
         ("full_grail", 7.9, C_BLUE, "Dsk 2.3%"),
         ("no_subword_split", 0.6, C_CORAL, "13x drop!"),
         ("no_stem_anti_echo", 1.0, C_CORAL, "8x drop!"),
         ("no_basin_fork", 6.6, C_AMBER, "Dsk 14.9% (6.5x)"),
-        ("no_cliff_xtc", 22.8, C_TEAL, "2.9x UP! Dsk 0.3%"),
+        ("no_cliff_xtc", 22.8, C_TEAL, "2.9x UP, Dsk 0.3%"),
     ]
     rh2 = rh_tot / len(art_rows)
     for i, (lbl, val, col, note) in enumerate(art_rows):
         yy = ry + i * rh2 + 8
         bw = max(4.0, (val / 28.0) * rw)
-        parts.append(f'  <text x="{rx - 10}" y="{yy + 18:.1f}" text-anchor="end" font-family="{MONO}" font-size="11" fill="{C_TEXT}">{lbl}</text>')
+        parts.append(f'  <text x="{rx - 10}" y="{yy + 18:.1f}" text-anchor="end" font-family="{MONO}" font-size="10.5" fill="{C_TEXT}">{lbl}</text>')
         parts.append(f'  <rect x="{rx}" y="{yy:.1f}" width="{bw:.1f}" height="26" rx="3" fill="{col}"/>')
-        parts.append(f'  <text x="{rx + bw + 6:.1f}" y="{yy + 17:.1f}" font-family="{MONO}" font-size="10.5" font-weight="600" fill="{C_TEXT}">{val:.1f}%</text>')
-        parts.append(f'  <text x="{rx + bw + 46:.1f}" y="{yy + 17:.1f}" font-family="{FONT}" font-size="10" fill="{C_MUTED}">{note}</text>')
+        parts.append(f'  <text x="{rx + bw + 6:.1f}" y="{yy + 17:.1f}" font-family="{MONO}" font-size="10" font-weight="600" fill="{C_TEXT}">{val:.1f}%</text>')
+        parts.append(f'  <text x="{rx + bw + 44:.1f}" y="{yy + 17:.1f}" font-family="{FONT}" font-size="9.8" fill="{C_MUTED}">{note}</text>')
 
     parts.append(
         f'  <rect x="32" y="352" width="856" height="40" rx="6" fill="#F8FAFC" stroke="{C_BORDER}"/>'
-        f'  <text x="48" y="376" font-family="{FONT}" font-size="11.5" fill="{C_TEXT}">'
-        '<tspan font-weight="700">Resolution (adaptive_cliff_xtc=True):</tspan> Activates Cliff-Flip + PhaVE-XTC only inside flat valleys (r5 &lt; 13.5% or s &lt; 2.35), capturing both regimes automatically.</text>'
+        f'  <text x="46" y="376" font-family="{FONT}" font-size="10.8" fill="{C_TEXT}">'
+        '<tspan font-weight="700">Resolution (adaptive_cliff_xtc=True):</tspan> Fires Cliff-Flip + PhaVE-XTC only inside flat valleys (r5 &lt; 13.5% or s &lt; 2.35), capturing both regimes.</text>'
     )
     return _save_svg("leave_one_out_ablation.svg", _svg_wrap(w, h, "\n".join(parts)))
 
@@ -430,21 +430,21 @@ def make_architecture_svg() -> pathlib.Path:
 
 
 def make_speed_and_memory_chart() -> pathlib.Path:
-    """Dual-panel chart: Step 97 v0.8.0 Qwen3.6-35B-A3B throughput & lm_norm memory footprint."""
-    w, h = 920, 405
+    """Dual-panel chart: Step 99/100 v0.9.0 1-Sync Pure-GPU throughput & lm_norm memory footprint."""
+    w, h = 920, 415
     parts: list[str] = []
     parts.append(
         f'  <text x="32" y="36" font-family="{FONT}" font-size="17" font-weight="700" fill="{C_TEXT}">'
-        'GRAIL v0.8 Throughput &amp; Memory Optimization (Apple Silicon, Qwen3.6-35B-A3B)</text>'
+        'GRAIL v0.9 1-Sync Pure-GPU Throughput &amp; Memory (Apple Silicon, JL-128)</text>'
     )
     parts.append(
-        f'  <text x="32" y="55" font-family="{FONT}" font-size="12" fill="{C_MUTED}">'
-        '@mx.compile + mx.async_eval (98.0% of std_minp!) + Batched B=8 S1/P-Fork GRAIL-SC (+32%) + JL-128 FP16 (32x smaller).</text>'
+        f'  <text x="32" y="55" font-family="{FONT}" font-size="11.5" fill="{C_MUTED}">'
+        '1 Metal sync/tok + Zero-Alloc @mx.compile + Batched B=k S1/P-Fork (+43%) + JL-128 FP16 (63.6 MB, 32x smaller).</text>'
     )
 
     # Left panel: horizontal bar chart of tok/s
-    lx, ly, lw, lh = 212, 86, 360, 265
-    parts.append(f'  <text x="32" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">Decode Throughput (tok/s, Step 97)</text>')
+    lx, ly, lw, lh = 222, 86, 350, 275
+    parts.append(f'  <text x="32" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">Decode Throughput (tok/s, Qwen3.6-35B-A3B)</text>')
     for tick in (0, 10, 20, 30, 40, 45):
         xx = lx + (tick / 45.0) * lw
         parts.append(f'  <line x1="{xx:.1f}" y1="{ly}" x2="{xx:.1f}" y2="{ly + lh}" stroke="{C_GRID}" stroke-width="1"/>')
@@ -452,24 +452,25 @@ def make_speed_and_memory_chart() -> pathlib.Path:
     parts.append(f'  <line x1="{lx}" y1="{ly}" x2="{lx}" y2="{ly + lh}" stroke="{C_AXIS}" stroke-width="1.2"/>')
 
     speed_bars = [
-        ("std_minp (baseline)", 39.7, C_MUTED, "100%"),
-        ("GRAIL v0.8 (no-fork)", 38.9, C_TEAL, "98.0%"),
-        ("GRAIL-SC v0.8 (B=2)", 32.1, C_BLUE, "81% (2.1x)"),
-        ("GRAIL-SC v0.8 (+B=8 Fork)", 26.1, "#2563EB", "+32% fork"),
-        ("GRAIL-SMC v0.8 (B=4)", 20.5, C_VIOLET, "4 part."),
-        ("GRAIL-SC-SMC (K=3, B=6)", 18.2, C_AMBER, "6 str."),
+        ("std_minp (baseline)", 40.5, C_MUTED, "100%"),
+        ("GRAIL v0.9 (1-sync, no-fork)", 40.2, C_TEAL, "99.3%!"),
+        ("GRAIL v0.9 (+B=4 Fork)", 33.5, "#059669", "+43% fork"),
+        ("GRAIL-SC v0.9 (B=2)", 33.9, C_BLUE, "84% (2.2x)"),
+        ("GRAIL-SC v0.9 (+B=8 Fork)", 27.1, "#2563EB", "+37% fork"),
+        ("GRAIL-SMC v0.9 (B=4)", 20.5, C_VIOLET, "Q36 / 24.1 G4"),
+        ("GRAIL-SC-SMC (K=3, B=6)", 18.6, C_AMBER, "6 str."),
         ("GRAIL-SC v0.5 (old seq)", 15.6, "#FCA5A5", "39%"),
     ]
     rh = lh / len(speed_bars)
     for i, (lbl, val, col, note) in enumerate(speed_bars):
         cy = ly + i * rh + rh / 2
         bw = (val / 45.0) * lw
-        parts.append(f'  <text x="{lx - 8}" y="{cy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="10.2" fill="{C_TEXT}">{_esc(lbl)}</text>')
-        parts.append(f'  <rect x="{lx}" y="{cy - 11:.1f}" width="{bw:.1f}" height="22" rx="4" fill="{col}"/>')
-        parts.append(f'  <text x="{lx + bw + 6:.1f}" y="{cy + 4:.1f}" font-family="{MONO}" font-size="9.8" font-weight="600" fill="{C_TEXT}">{val:.1f} ({_esc(note)})</text>')
+        parts.append(f'  <text x="{lx - 8}" y="{cy + 4:.1f}" text-anchor="end" font-family="{MONO}" font-size="10" fill="{C_TEXT}">{_esc(lbl)}</text>')
+        parts.append(f'  <rect x="{lx}" y="{cy - 10:.1f}" width="{bw:.1f}" height="20" rx="4" fill="{col}"/>')
+        parts.append(f'  <text x="{lx + bw + 6:.1f}" y="{cy + 4:.1f}" font-family="{MONO}" font-size="9.5" font-weight="600" fill="{C_TEXT}">{val:.1f} ({_esc(note)})</text>')
 
     # Right panel: lm_norm RAM footprint
-    rx, ry, rw, rh_p = 678, 110, 212, 238
+    rx, ry, rw, rh_p = 682, 110, 208, 248
     parts.append(f'  <text x="{rx - 15}" y="78" font-family="{FONT}" font-size="12.5" font-weight="700" fill="{C_TEXT}">lm_norm Footprint (248k vocab)</text>')
     for tick in (0, 500, 1000, 1500, 2000):
         yy = ry + rh_p - (tick / 2200.0) * rh_p
@@ -479,7 +480,7 @@ def make_speed_and_memory_chart() -> pathlib.Path:
 
     mem_bars = [
         ("FP32\n(v0.5)", 2034.2, C_CORAL, "2,034 MB"),
-        ("FP16\n(v0.8)", 1017.1, C_BLUE, "1,017 MB\n(2x)"),
+        ("FP16\n(v0.7+)", 1017.1, C_BLUE, "1,017 MB\n(2x)"),
         ("JL-128\nFP16", 63.6, C_TEAL, "63.6 MB\n(32x!)"),
     ]
     mw = rw / len(mem_bars)
@@ -571,27 +572,26 @@ def make_layer_collapse_and_wave_chart() -> pathlib.Path:
     parts.append(f'  <line x1="{rx}" y1="{ry + rh}" x2="{rx + rw}" y2="{ry + rh}" stroke="{C_AXIS}" stroke-width="1.2"/>')
 
     pos_groups = [
-        ("Clause Start\n(tok 0–2)", [3.686, 2.711, 3.091, 4.213]),
-        ("Mid Clause\n(tok 3–8)", [2.718, 1.919, 2.799, 3.584]),
-        ("Late Clause\n(tok 9+)", [2.759, 2.229, 2.915, 3.576]),
+        ("Clause Start\n(tok 0–2)", [3.686, 2.711, 3.091]),
+        ("Mid Clause\n(tok 3–8)", [2.718, 1.919, 2.799]),
+        ("Late Clause\n(tok 9+)", [2.759, 2.229, 2.915]),
     ]
     series_cols = [
         ("Human (pre-2020)", C_TEAL),
-        ("std_minp", C_CORAL),
+        ("std_minp (stock)", C_CORAL),
         ("GRAIL-SC (stock)", C_BLUE),
-        ("Artaud + GRAIL", C_VIOLET),
     ]
     gw = rw / len(pos_groups)
-    bw = 20
+    bw = 25
     for gi, (glbl, vals) in enumerate(pos_groups):
         cx = rx + gi * gw + gw / 2
-        bx0 = cx - (4 * bw + 9) / 2
+        bx0 = cx - (3 * bw + 8) / 2
         for si, val in enumerate(vals):
             bh = (val / 4.5) * rh
-            bx = bx0 + si * (bw + 3)
+            bx = bx0 + si * (bw + 4)
             by = ry + rh - bh
             parts.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bw}" height="{bh:.1f}" rx="3" fill="{series_cols[si][1]}"/>')
-            parts.append(f'  <text x="{bx + bw/2:.1f}" y="{by - 4:.1f}" text-anchor="middle" font-family="{MONO}" font-size="8.5" font-weight="600" fill="{C_TEXT}">{val:.2f}</text>')
+            parts.append(f'  <text x="{bx + bw/2:.1f}" y="{by - 4:.1f}" text-anchor="middle" font-family="{MONO}" font-size="8.8" font-weight="600" fill="{C_TEXT}">{val:.2f}</text>')
         for li, ln in enumerate(glbl.split("\n")):
             parts.append(f'  <text x="{cx:.1f}" y="{ry + rh + 15 + li * 12}" text-anchor="middle" font-family="{FONT}" font-size="10" fill="{C_MUTED}">{_esc(ln)}</text>')
 
@@ -666,8 +666,8 @@ def make_head_to_head_chart() -> pathlib.Path:
         parts.append(f'  <text x="{cx:.1f}" y="{py + ph + 17}" text-anchor="middle" font-family="{MONO}" font-size="10" font-weight="{"700" if hi else "500"}" fill="{C_TEXT if hi else C_MUTED}">{_esc(name)}</text>')
 
     parts.append(
-        f'  <text x="32" y="396" font-family="{FONT}" font-size="11" fill="{C_MUTED}">'
-        '* GRAIL-SC (Batched B=2): 7.5% Desklib / 2.6% TMR0 / 1.7% ModB0 (&gt;5n=18.0%, 0 antithesis). GRAIL-SMC (B=4): #1 Mesmer 22.6% mean / 87.3% tech peak, Acc 7.8/10.</text>'
+        f'  <text x="32" y="396" font-family="{FONT}" font-size="10.2" fill="{C_MUTED}">'
+        '* GRAIL-SC (B=2): 7.5% Dsk / 2.6% TMR0 / 1.7% ModB0 (&gt;5n=18%, 0 anti). GRAIL-SMC v0.9: 29.3% Mesmer mean; GRAIL-SC-SMC v0.9: 98.8% peak, Judge 8.0/8.5/8.0.</text>'
     )
     return _save_svg("baseline_head_to_head.svg", _svg_wrap(w, h, "\n".join(parts)))
 

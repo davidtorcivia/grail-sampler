@@ -99,5 +99,5 @@
   <rect x="860.7" y="287.8" width="16" height="54.2" rx="2.5" fill="#0D9488"/>
   <text x="868.7" y="284.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">23</text>
   <text x="841.7" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" fill="#0F172A">GRAIL-SMC*</text>
-  <text x="32" y="396" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#475569">* GRAIL-SC (Batched B=2): 7.5% Desklib / 2.6% TMR0 / 1.7% ModB0 (&gt;5n=18.0%, 0 antithesis). GRAIL-SMC (B=4): #1 Mesmer 22.6% mean / 87.3% tech peak, Acc 7.8/10.</text>
+  <text x="32" y="396" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" fill="#475569">* GRAIL-SC (B=2): 7.5% Dsk / 2.6% TMR0 / 1.7% ModB0 (&gt;5n=18%, 0 anti). GRAIL-SMC v0.9: 29.3% Mesmer mean; GRAIL-SC-SMC v0.9: 98.8% peak, Judge 8.0/8.5/8.0.</text>
 </svg>

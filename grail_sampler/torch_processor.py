@@ -152,6 +152,7 @@ class _VocabTables:
         send = torch.zeros(vocab_size, dtype=torch.bool)
         cext = torch.zeros(vocab_size, dtype=torch.bool)
         emdash = torch.zeros(vocab_size, dtype=torch.bool)
+        colon_semi = torch.zeros(vocab_size, dtype=torch.bool)
         lead_sp = torch.zeros(vocab_size, dtype=torch.bool)
         nl_any = torch.zeros(vocab_size, dtype=torch.bool)
         non_latin = torch.zeros(vocab_size, dtype=torch.bool)
@@ -218,6 +219,8 @@ class _VocabTables:
                 cext[tid] = True
             if ("—" in raw) or ("--" in raw) or ("–" in raw):
                 emdash[tid] = True
+            if raw.strip() in (":", ";"):
+                colon_semi[tid] = True
             if "\n" in raw:
                 nl_any[tid] = True
             if is_nl:
@@ -249,6 +252,7 @@ class _VocabTables:
         self.send_mask = send.to(device)
         self.cext_mask = cext.to(device)
         self.emdash_mask = emdash.to(device)
+        self.colon_semi_mask = colon_semi.to(device)
         self.lead_sp_mask = lead_sp.to(device)
         self.nl_mask = nl_any.to(device)
         self.non_latin_mask = non_latin.to(device)
@@ -276,7 +280,7 @@ class _VocabTables:
         pad = torch.zeros(pad_len, dtype=torch.bool, device=dev)
         for attr in (
             "ws_mask", "aj_mask", "ex_mask", "disc_mask", "send_mask", "cext_mask",
-            "emdash_mask", "lead_sp_mask", "nl_mask", "non_latin_mask", "nom_mask",
+            "emdash_mask", "colon_semi_mask", "lead_sp_mask", "nl_mask", "non_latin_mask", "nom_mask",
             "anti_hedge_mask", "anti_semi_mask", "anti_comma_mask", "semi_punct_mask", "eos_mask",
         ):
             setattr(self, attr, torch.cat([getattr(self, attr), pad], dim=0))
@@ -482,6 +486,7 @@ class GrailLogitsProcessor:
             "prev_ends_hyphen": False,
             "prev_alpha_hyphen": False,
             "emdash_cool": 0,
+            "colon_semi_cool": 0,
             "in_quotes": False,
             "cur_sent_words": 0,
             "cur_para_words": 0,
@@ -534,6 +539,11 @@ class GrailLogitsProcessor:
             st["emdash_cool"] = self.cfg.emdash_cooldown_steps
         elif st["emdash_cool"] > 0:
             st["emdash_cool"] -= 1
+        if self.cfg.colon_semi_cooldown_steps > 0:
+            if (":" in piece) or (";" in piece):
+                st["colon_semi_cool"] = self.cfg.colon_semi_cooldown_steps
+            elif st["colon_semi_cool"] > 0:
+                st["colon_semi_cool"] -= 1
 
         if '"' in piece or "“" in piece or "”" in piece:
             if piece.count('"') % 2 == 1:
@@ -632,6 +642,8 @@ class GrailLogitsProcessor:
             z_mod = torch.where(self.tbl.lead_sp_mask[:n_tok], z_mod - 6.0, z_mod)
         if cfg.use_emdash_cooldown and st["emdash_cool"] > 0:
             z_mod = torch.where(self.tbl.emdash_mask[:n_tok], z_mod - 1.8, z_mod)
+        if cfg.colon_semi_cooldown_steps > 0 and st["colon_semi_cool"] > 0 and not st["in_quotes"]:
+            z_mod = torch.where(self.tbl.colon_semi_mask[:n_tok], z_mod - 1.5, z_mod)
         if cfg.use_subword_split and st["prev_ends_alpha"] and ws_mass >= 0.45:
             lp_full = z_mod - lse_base
             spurious_glue = self.tbl.aj_mask[:n_tok] & (lp_full < math.log(0.025))
@@ -892,6 +904,7 @@ class GrailSCLogitsProcessor:
             "prev_ends_hyphen": False,
             "prev_alpha_hyphen": False,
             "emdash_cool": 0,
+            "colon_semi_cool": 0,
             "just_ended_sent": False,
             "in_quotes": False,
             "cur_sent_words": 0,
@@ -946,6 +959,11 @@ class GrailSCLogitsProcessor:
             st["emdash_cool"] = self.cfg.emdash_cooldown_steps
         elif st["emdash_cool"] > 0:
             st["emdash_cool"] -= 1
+        if self.cfg.colon_semi_cooldown_steps > 0:
+            if (":" in piece) or (";" in piece):
+                st["colon_semi_cool"] = self.cfg.colon_semi_cooldown_steps
+            elif st["colon_semi_cool"] > 0:
+                st["colon_semi_cool"] -= 1
 
         if '"' in piece or "“" in piece or "”" in piece:
             if piece.count('"') % 2 == 1:
@@ -1089,6 +1107,8 @@ class GrailSCLogitsProcessor:
             z_mod = _apply_antithesis_guard_torch(z_mod, st, self.tbl, cfg.anti_antithesis, n_tok)
         if st["emdash_cool"] > 0:
             z_mod = torch.where(self.tbl.emdash_mask[:n_tok], z_mod - 1.8, z_mod)
+        if cfg.colon_semi_cooldown_steps > 0 and st["colon_semi_cool"] > 0 and not in_quotes:
+            z_mod = torch.where(self.tbl.colon_semi_mask[:n_tok], z_mod - 1.5, z_mod)
         if self.copy_trigrams and len(st["last_two_ids"]) == 2:
             banned_next = self.copy_trigrams.get(st["last_two_ids"])
             if banned_next:

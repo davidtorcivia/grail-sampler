@@ -151,15 +151,22 @@ All excerpts below are **verbatim, unedited** outputs from our benchmark archive
 >
 > Now look at how the operating system helps this walking process. Linux keeps a page cache in kernel memory. If you query the same B-tree leaf page twice, the second hit comes from RAM, almost instantly. But if your working set fits in RAM, index size becomes irrelevant; it is just memory copies. The B-tree node pointers are tight. You load a page, compare keys, follow a physical address offset, and load the next page. The CPU prefetcher guesses the linear scan if the tree is dense and sorts well. It works because the data is localized. The bytes you need are physically next to the bytes you just looked at. This spatial locality is cheap. [...]
 
-### 7B. `GRAIL-SC-SMC v0.8` (`K=3, B=6`, `0 MB`) — `88.2%` `Mesmer-9B` HUMAN + Blind Judge `9 / 8 / 8`
+### 7B. `GRAIL-SC-SMC v0.9` (`K=3, B=6`, `0 MB`, Step 100) — `98.8%` `Mesmer-9B` HUMAN + Blind Judge `9 / 9 / 9`
 
 | Arm | Extra Weights | Words | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | stEcho | anti | Blind Judge (Acc/Coh/Nat) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **`GRAIL-SC-SMC v0.8`** (`lit_boredom`) | **`0 MB`** | 320 | **88.2% HUMAN** | **2.2%** | **15.3%** | **1.6%** | **0.140** | **0** | **9 / 8 / 8** |
+| **`GRAIL-SC-SMC v0.9`** (`lit_boredom`) | **`0 MB`** | **328** | **98.8% HUMAN** | **1.5%** | 88.6% | **5.1%** | 0.170 | **0** | **9 / 9 / 9** |
+| **`GRAIL-SC-SMC v0.9`** (`chat_btrees_long`) | **`0 MB`** | **589** | 0.0% *(Law 5)* | **2.4%** | **1.5%** | **2.2%** | **0.137** | **0** | **9 / 10 / 9** |
 
-> Boredom—this iconic mental state of incomprehensible tedium and lachrymose sighing—has in recent years become a political issue. Last fall a New York Times article described how teachers are tempted to plug multimedia into bored students, how political debates monitor boredom in their audiences, and how CEOs spend the gobs of money available on just about anything to distract people from binging on smart phones.
+#### Literary (`lit_boredom` — `98.8%` `Mesmer-9B` HUMAN, Blind Judge `9 / 9 / 9`):
+> Boredom isn't quite like sleepiness. If you start to nod off, you may still try to stay awake, if you've got somewhere you need to be, someone you need to see, or only just a hotel room to get to before you can fall into a well-deserved slumber.
 >
-> Boredom is associated with several bad things in general culture: laziness, sloth, listlessness, vacuity, absence of purpose, even degradation. [...]
+> The emotional discomfort of boredom is more like how uncomfortable it is at a party of which you disapprove, for moral or cultural reasons. You want to leave, but can't. You're just sitting there, staring at the walls, and counting the annoying little flashes of light. Or – as Samuel Johnson once did – sitting in an uninteresting conversation. 'I was desperate for a quarrel', he wrote, 'but nobody chose to give me the pleasure.'
+>
+> Boredom gets mixed up with sleepiness, because both are states of under-stimulation, but sleepiness at least comes with hopes. Once you've closed your eyes and let the moment take you, there's something restorative in the waiting. Boredom has none of that. [...]
+
+#### Chat Technical (`chat_btrees_long` — `589w`, 3/3 Encoder Sweep + Blind Judge `9 / 10 / 9`):
+> When you stare at a latency graph for a storage engine, you are mostly looking at where your CPU cycles die in hardware trenches. The difference between a B-tree index and a Log-Structured Merge-tree often boils down to how aggressively each system tries to keep data in random-access memory versus how far it has to dig into spinning rust or expensive NVMe drives to answer a simple query. A B-tree is a multi-level hierarchy of fixed-size pages, usually four kilobytes or eight kilobytes, arranged in a tree structure where internal nodes hold just pointers and search keys. When a database walks down a B-tree to find a specific row, it performs a series of pointer chases. It reads a node from RAM, branches left or right based on the key, and reads the next node. Modern processors hate these jumps. If the path to the leaf is short, say five levels for a standard bookshelf index, the CPU stays warm. [...]
 
 ### Why Earlier Chat Samples Had Contrastive `"not X; it is Y"` Formulations (and How `v0.6.0`–`v0.7.0` Fixed Both Causes)
 

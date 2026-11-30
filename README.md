@@ -1,8 +1,8 @@
-# GRAIL (`grail-sampler` v0.8.0)
+# GRAIL (`grail-sampler` v0.9.0)
 
-**Geometric Riemannian Anti-Echo & Long-Horizon Decoding** — a drop-in, model-agnostic logit-space sampler (`0 MB` extra weights, `0` model hooks) for PyTorch/HuggingFace, Apple Silicon MLX, oMLX, vLLM, llama.cpp, and SGLang.
+**Geometric Riemannian Anti-Echo & Long-Horizon Decoding** — a drop-in, model-agnostic logit-space sampler (`0 MB` extra weights, `0` model hooks, **`99.3%` native Metal throughput**) for PyTorch/HuggingFace, Apple Silicon MLX, oMLX, vLLM, llama.cpp, and SGLang.
 
-- **[Technical Paper (`paper/grail_paper.md`)](paper/grail_paper.md)** — Fisher-Rao trust-region math, ablations, cross-family final-layer Law-5 collapse (`Qwen3-4B` `50×` & `Gemma-4-12B-it` `107×`), and 9-sampler + `v0.8` head-to-head.
+- **[Technical Paper (`paper/grail_paper.md`)](paper/grail_paper.md)** — Fisher-Rao trust-region math, ablations, cross-family final-layer Law-5 collapse (`Qwen3-4B` `50×` & `Gemma-4-12B-it` `107×`), and 9-sampler + `v0.9` head-to-head.
 - **[Blog Post 1: The Eight Laws of Machine Tells](posts/the_laws_of_machine_tells.md)** — Mechanistic breakdown of tail truncation, self-echo, and Law-5 chat collapse.
 - **[Blog Post 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md)** — Architecture walkthrough and design tradeoffs.
 - **[Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md)** — Verbatim `std_minp` vs. `GRAIL` / `GRAIL-SC` / `GRAIL-SMC` outputs beating `Mesmer-9B`, `Desklib`, `TMR`, and `ModernBERT`.
@@ -21,23 +21,25 @@ Every row below runs on **unmodified, publicly downloadable open weights (`0 MB`
 | Stock Open-Weight Model + Sampler | Frame | Domain | Words | Mesmer P(H) | Desklib AI% | TMR0 AI% | ModB0 AI% | Blind Judge (Acc/Coh/Nat) |
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Qwen3.6-35B-A3B` + `std_minp` *(baseline)* | Raw Doc | Literary | 304 | 0.2% | 99.98% | 98.6% | 98.8% | — |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC-SMC v0.9`** (`K=3, B=6`) | Raw Doc | Literary | **328** | **98.8% HUMAN** | **1.5%** | 88.6% | **5.1%** | **9 / 9 / 9** |
 | **`Qwen3.6-35B-A3B` + `GRAIL-SC`** *(4/4 Stock Sweep!)* | Raw Doc | Literary | 209 | **95.8% HUMAN** | **8.1%** | **3.5%** | **1.5%** | — |
 | **`Qwen3.6-35B-A3B` + `GRAIL-SC-SMC v0.8`** (`K=3, B=6`) | Raw Doc | Literary | 320 | **88.2% HUMAN** | **2.2%** | **15.3%** | **1.6%** | **9 / 8 / 8** |
-| **`Qwen3.6-35B-A3B` + `GRAIL-SC`** | Raw Doc | Literary | 313 | **97.1% HUMAN** | **0.1%** | 98.1% | 98.7% | — |
 | **`Qwen3.6-35B-A3B` + `GRAIL-SMC`** (`B=4`) | Raw Doc | Technical | 330 | **87.3% HUMAN** | **3.5%** | 82.7% | **2.1%** | 7 / 4 / 6 |
 | **`Qwen3.6-35B-A3B` + `GRAIL-SC`** | Raw Doc | Technical | 368 | **81.7% HUMAN** | **11.4%** | — | — | — |
+| **`Qwen3.6-35B-A3B` + `GRAIL-SC-SMC v0.9`** *(3/3 Chat Sweep!)* | Chat | Technical | **589** | 0.0% *(Law 5)* | **2.4%** | **1.5%** | **2.2%** | **9 / 10 / 9** |
 | **`Qwen3.6-35B-A3B` + `GRAIL-SC v0.8`** (`sc_tf95_anchor`) | Chat | Technical | **589** | 0.0% *(Law 5)* | **4.1%** | **1.8%** | **1.7%** | **9 / 9 / 9** |
-| **`Qwen3.6-35B-A3B` + `GRAIL-SC v0.8`** (`sc_tf95`) | Chat | Technical | **578** | 0.0% *(Law 5)* | **5.1%** | **1.9%** | **1.6%** | **9 / 10 / 9** |
 | **`Gemma-4-12B-it` + `GRAIL`** (`26.7 tok/s`, single-stream) | Chat | Technical | **750** | 0.0% *(Law 5)* | **7.8%** | **1.5%** | **2.5%** | — |
 
-### 1. Stock `Qwen3.6-35B-A3B` (`0 MB`): `0.2% → 97.1%` `Mesmer-9B` HUMAN
+### 1. Stock `Qwen3.6-35B-A3B` (`0 MB`): `0.2% → 98.8%` `Mesmer-9B` HUMAN + Blind Judge `9 / 9 / 9`
 
-Same stock weights, same prompt (*The Uses of Boredom*, Step 65)—only the sampler changes:
+Same unmodified stock weights, same topic (*The Uses of Boredom*)—only the sampler changes:
 
 - **`std_minp` (`T=0.8, min_p=0.05` — `Mesmer 0.2% H` | `Desklib 99.98% AI` | `>5n 0.0%`):**
   > *"But boredom is not a waste. It is a signal. When we are bored, our brain is looking for a different kind of stimulation and will seek out something more meaningful. Boredom is not the enemy of productivity. It is the soil in which it grows."*
-- **`GRAIL-SC` (`0 MB` extra weights — `Mesmer 97.1% HUMAN` | `Desklib 0.1% AI` | `>5n 20.5%`):**
-  > *"We fear empty time because we think it wastes us, that standing still quietly is cowardly, a moral failing – if we are not busy than we are deficient. But boredom opens up the imagination. Boredom is the force that drives the filthy child to make mud pie. It's what pulls the teenager away from the noisy house and seduces her by the spotless milk glass of the pond."*
+- **`GRAIL-SC-SMC v0.9` (`0 MB` extra weights, Step 100 — `328w` | `Mesmer 98.8% HUMAN` | `Desklib 1.5% AI` | `ModB0 5.1% AI` | `anti 0` | Blind Judge `9 / 9 / 9`):**
+  > *"Boredom isn't quite like sleepiness. If you start to nod off, you may still try to stay awake, if you've got somewhere you need to be, someone you need to see, or only just a hotel room to get to before you can fall into a well-deserved slumber.*
+  >
+  > *The emotional discomfort of boredom is more like how uncomfortable it is at a party of which you disapprove, for moral or cultural reasons. You want to leave, but can't. You're just sitting there, staring at the walls, and counting the annoying little flashes of light. Or – as Samuel Johnson once did – sitting in an uninteresting conversation. 'I was desperate for a quarrel', he wrote, 'but nobody chose to give me the pleasure.'"*
 
 ### 2. Stock `Qwen3.6-35B-A3B` (`0 MB`): 4/4 Detector Sweep (`Mesmer 88.2%–95.8%`, `anti = 0`)
 
@@ -46,10 +48,10 @@ Same stock weights, same prompt (*The Uses of Boredom*, Step 65)—only the samp
 - **`GRAIL-SC-SMC v0.8` (`K=3, B=6`, Step 95 — `Mesmer 88.2% HUMAN` | `Desklib 2.2%` | `TMR0 15.3%` | `ModB0 1.6%` | `anti 0` | Blind Judge `9 / 8 / 8`):**
   > *"Boredom—this iconic mental state of incomprehensible tedium and lachrymose sighing—has in recent years become a political issue. Last fall a New York Times article described how teachers are tempted to plug multimedia into bored students, how political debates monitor boredom in their audiences, and how CEOs spend the gobs of money available on just about anything to distract people from binging on smart phones."*
 
-### 3. Stock `Qwen3.6-35B-A3B` (`0 MB`): 589-Word Chat Technical Essay — 3/3 Encoder Sweep + Blind Judge `9 / 9 / 9`
+### 3. Stock `Qwen3.6-35B-A3B` (`0 MB`): 589-Word Chat Technical Essay — 3/3 Encoder Sweep + Blind Judge `9 / 10 / 9`
 
-- **`GRAIL-SC v0.8` (`tail_floor_nats=9.5, probe_temp=1.25, neg_refresh_window=96`, Step 95 — `589w` | `Desklib 4.1%` | `TMR0 1.8%` | `ModB0 1.7%` | `stEcho 0.124` | `anti 0` | Blind Judge `9 / 9 / 9`):**
-  > *"When you query a database, the hardware does not care about your algebra. It cares about electrons moving through transistors and magnetic flux switching in platters or charge traps in silicon. To understand why traditional B-trees often beat Log-Structured Merge-trees, specifically for point lookups, you have to look past SQL execution plans and watch how the CPU bus, memory hierarchy, and storage controller tick. A B-tree is a balanced tree where every node lives on disk or RAM, usually in eight-kilobyte or sixteen-kilobyte pages. When you search for a specific key, the engine walks the root down to a leaf. On a hard drive, this is catastrophic."*
+- **`GRAIL-SC-SMC v0.9` (Step 100 — `589w` | `Desklib 2.4%` | `TMR0 1.5%` | `ModB0 2.2%` | `stEcho 0.137` | `anti 0` | Blind Judge `9 / 10 / 9`):**
+  > *"When you stare at a latency graph for a storage engine, you are mostly looking at where your CPU cycles die in hardware trenches. The difference between a B-tree index and a Log-Structured Merge-tree often boils down to how aggressively each system tries to keep data in random-access memory versus how far it has to dig into spinning rust or expensive NVMe drives to answer a simple query. A B-tree is a multi-level hierarchy of fixed-size pages, usually four kilobytes or eight kilobytes, arranged in a tree structure where internal nodes hold just pointers and search keys."*
 
 *(Compare against stock `Qwen3.6` + `std_minp` on the same systems topic: `Desklib 95.0% AI` | `ModB0 98.8% AI` | `>5n 0.0%` — opening with `"is not merely a relic of legacy architecture but a testament to..."`)*
 
@@ -70,9 +72,9 @@ Standard decoding (`T = 0.8, min_p = 0.05` or `top_p = 0.9`) uses a uniform cuto
 - **Split-Scale Morphological Stem Anti-Echo (Fisher-Rao `KL <= kl_budget`):** Slow 250-tok EMA orthogonal to prompt SVD subspace `Q_prompt` (zero topic drift); fast 15-tok EMA + 64-tok 5-char stem log-frequency damper unprojected (kills local noun loops).
 - **Two-Sided Goldilocks Surprisal Thermostat:** Gently lifts flat RLHF valleys (`s_bar < 2.15`, `flat_temp_boost`) and cools overheated literary runs (`s_bar > 2.68`, `hot_temp_cool`).
 - **Prompt-Exempt Anti-Nominalization Filter:** Optional word-start Fisher-Rao filter suppressing non-prompt Latinate bloat (`-tion/-ment/-ity`, `paradigm`, `manifestation`, `furthermore`) while exempting all prompt stems.
-- **Stateful Anti-Antithesis, Syntactic-Opener & Tail-Floor Guards (`v0.6.0`–`v0.8.0`):** Pre-Riemann clause-pivot guard (`anti_antithesis=1.0`) damps RLHF contrastive templates (`not merely/just/simply`, `; it`, `— rather`); `anti_syntax_echo=0.6` damps repeated grammatical sentence-opener classes over a 5-sentence window; **`tail_floor_nats=9.5`** preserves 100% of the `5–9` nat Goldilocks human tail while masking extreme `>9.5`-nat glitch outliers (`+2.0` to `+2.5` blind cross-family judge Coherence!).
-- **Anchor-Refreshed, Temperature-Equalized `GRAIL-SC` (`v0.8.0`) & Batched `GRAIL-SMC`:** JSD-gated `clip(log P_+ - log P_-, -3, +3)` runs in **one batched `B = 2` forward pass (`32.1 tok/s`)** via `make_batched_sc_stepper`, with **`probe_temp=1.25`** (un-collapsing JSD sensitivity in sharp low-entropy RLHF peaks), **`neg_refresh_window=96`** (periodic negative-cache re-anchoring that lifts late-essay contrastive LLR **`3.1×` mean / `10.7×` peak**), and **Batched `B = 2k` S1/P-Fork** (`26.1 tok/s` end-to-end with forks + anchor refresh, **`+32%` faster** vs sequential forks). `GrailSMCSampler` advances `B = 4` (`20.5 tok/s`) or dual-stream `K = 3, B = 6` (`18.2 tok/s`) parallel trajectories with 2-eval batch vectorization and `<0.5 ms` GPU cache resampling.
-- **`98.0%` Native Throughput & `32×` Smaller Unembedding (`v0.8.0`):** `@mx.compile` fused top-96 kernels + `mx.async_eval` CPU/GPU pipeline overlap + branchless GPU Fisher-Rao composition + `dequant_lm_head_norm(..., proj_dim=128)` (`63.6 MB` vs `2,034 MB` FP32) push single-stream `GRAIL v0.8` to **`38.9 tok/s`** (**`98.0%`** of bare `std_minp`'s `39.7 tok/s` on `Qwen3.6-35B-A3B` — just `0.52 ms/tok` overhead!).
+- **Stateful Anti-Antithesis, Colon/Semicolon Cooldown, Syntactic-Opener & Tail-Floor Guards (`v0.6.0`–`v0.9.0`):** Pre-Riemann clause-pivot guard (`anti_antithesis=1.0`) damps RLHF contrastive templates (`not merely/just/simply`, `; it`, `— rather`); `colon_semi_cooldown_steps=28` curbs excessive `:` / `;` spam (`2.3×` higher in AI losses); `anti_syntax_echo=0.6` damps repeated sentence-opener classes over a 5-sentence window; **`tail_floor_nats=9.5`** preserves 100% of the `5–9` nat Goldilocks tail while masking `>9.5`-nat glitch outliers (`+2.0` to `+2.5` blind cross-family judge Coherence!).
+- **Anchor-Refreshed `GRAIL-SC` & Sentence-Aligned Forensic `GRAIL-SMC` (`v0.9.0`):** JSD-gated `clip(log P_+ - log P_-, -3, +3)` runs in **one batched `B = 2` forward pass (`33.9 tok/s` on `Qwen3.6`, `32.0 tok/s` on `Gemma-4`)** via `make_batched_sc_stepper`, with **`probe_temp=1.25`**, **`neg_refresh_window=96`** (`3.1×` mean / `10.7×` peak late-LLR retention), and **Batched `B = 2k` S1/P-Fork** (`27.1 tok/s`, `+37%` faster). `GrailSMCSampler` snaps resamples cleanly to sentence boundaries (`.!?`) with forensic web-artifact, plain-vocabulary, and burstiness scoring—pushing 100% stock `Qwen3.6-35B-A3B` to **`29.3%` mean `Mesmer` (`GRAIL-SMC`)** and **`98.8%` peak `Mesmer` + `9/9/9` blind judge (`GRAIL-SC-SMC`)**.
+- **`99.3%` Native Metal Throughput & `32×` Smaller Unembedding (`v0.9.0`):** **1-Sync Pure-GPU MLX engine** (eliminating all 96-element Python loops & `.tolist()` stalls, matching bare `std_minp`'s 1 Metal sync/token!) + `@mx.compile` fused prestep/finalizer + `mx.async_eval` overlap + native-cache on-demand Batched `B = k` S1/P-Fork (`make_batched_grail_stepper`) + `proj_dim=128` FP16 (`63.6 MB`) push single-stream `GRAIL v0.9` to **`40.2 tok/s`** (**`99.3%`** of bare `std_minp`'s `40.5 tok/s` — **`0.18 ms/tok` overhead!**) and `GRAIL + Fork` to **`33.5 tok/s`** (**`+43%`** vs `v0.8`).
 
 ---
 
@@ -146,10 +148,10 @@ sc.ingest(nxt)
 
 | Preset | Best For | Key Parameters |
 | :--- | :--- | :--- |
-| `GrailConfig.goldilocks()` | Universal single-stream (technical & literary) | `kl_budget=0.24`, `adaptive_cliff_xtc=True`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5` |
+| `GrailConfig.goldilocks()` | Universal single-stream (technical & literary) | `kl_budget=0.24`, `adaptive_cliff_xtc=True`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28` |
 | `GrailConfig.minimal_goldilocks()` | Already-expressive or non-RLHF base models | `kl_budget=0.16`, `use_cliff_xtc=False`, `flat_temp_boost=0.26`, `hot_temp_cool=0.12`, `tail_floor_nats=9.5` |
-| `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5` |
-| `GrailSCConfig.stock_technical()` | Dual-stream self-contrastive stock RLHF prose | `alpha=0.85`, `jsd_tau=0.05`, `probe_temp=1.25`, `neg_refresh_window=96`, `tail_floor_nats=9.5`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6` |
+| `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28` |
+| `GrailSCConfig.stock_technical()` | Dual-stream self-contrastive stock RLHF prose | `alpha=0.85`, `jsd_tau=0.05`, `probe_temp=1.25`, `neg_refresh_window=96`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6` |
 
 ### Prompt Hygiene
 
@@ -157,7 +159,7 @@ Prompt framing interacts strongly with logit-space decoding—especially on stoc
 
 1. **Skip "pink-elephant" negative rules:** Telling a model *"Avoid balanced antithesis ('is not X; it is Y')"* or listing forbidden words puts those exact constructions into attention. Removing that single negative line in Step 91b dropped opening antithesis hits on stock `Qwen3.6-35B-A3B` from **`3 → 0`**. State the desired voice positively instead (*"Write plain, direct declarative sentences grounded in concrete mechanisms"*).
 2. **Avoid binary `"X vs. Y"` framing for open exposition:** Adversarial thesis prompts (*"Why X Still Beats Y"*) push models into repetitive `"not because of X, but because of Y"` rhetorical pivots. Frame around concrete mechanisms, scenes, or trade-offs.
-3. **Bypass chat-role collapse when possible:** Role-free document continuation (`auto_document_frame`) avoids Law 5 assistant-mode collapse and is what unlocks `81.7%–97.1%` `Mesmer-9B` human scores on 100% stock weights.
+3. **Bypass chat-role collapse when possible:** Role-free document continuation (`auto_document_frame`) avoids Law 5 assistant-mode collapse and is what unlocks `81.7%–98.8%` `Mesmer-9B` human scores on 100% stock weights.
 4. **Keep `anti_antithesis=1.0` on (default in `v0.6.0`):** Acts as a lightweight backstop when a model still fires unprompted `not merely/just/simply` or `; it / — rather` pivots outside quotes, staying silent on clean prose.
 
 ---
@@ -177,20 +179,21 @@ See [`examples/README.md`](examples/README.md) for the full matrix. All adapters
 
 ## Benchmarks (`0 MB` Extra Weights, `0` Model Hooks)
 
-### 1. Throughput & Memory Optimization (`v0.8.0`, Step 97, Stock `Qwen3.6-35B-A3B`)
+### 1. Throughput & Memory Optimization (`v0.9.0`, Steps 99 & 100, Apple Silicon, JL-128 `63.6 MB`)
 
-![GRAIL v0.8 Throughput and Memory Optimization](assets/v07_speed_and_memory.svg)
+![GRAIL v0.9 1-Sync Pure-GPU Throughput and Memory](assets/v07_speed_and_memory.svg)
 
-| Mode (Apple Silicon, `Qwen3.6-35B-A3B`) | Decode tok/s | vs. `std_minp` | `lm_norm` RAM | Notes |
-| :--- | ---: | ---: | ---: | :--- |
-| `std_minp` (`T=0.8, min_p=0.05`) | 39.7 | 100% | 0 MB | Baseline truncation (320 tok = 8.06s) |
-| **`GRAIL v0.8`** (`@mx.compile` + `async_eval`, no-fork) | **38.9** | **98.0%** | **63.6 MB** (JL-128) / 1,017 MB (FP16) | Just `0.52 ms/tok` overhead (`32×` smaller JL-128!) |
-| **`GRAIL-SC v0.8`** (Batched `B=2`, no-fork) | **32.1** | **80.9%** | 1,017 MB | **`2.06×` faster** vs `v0.5` (`15.6 tok/s`) |
-| **`GRAIL-SC v0.8`** (`B=2` + Batched `B=8` S1/P-Fork + Anchor) | **26.1** | **65.7%** | 1,017 MB | **`+32%` faster** vs sequential-fork `v0.7` (`19.8 tok/s`) |
-| **`GRAIL-SMC v0.8`** (Batch-Vectorized `B=4`) | **20.5** | 51.6% | 1,017 MB | 4 parallel trajectories (MoE expert-bandwidth bound) |
-| **`GRAIL-SC-SMC v0.8`** (Batch-Vectorized `K=3, B=6`) | **18.2** | 45.8% | 1,017 MB | 6 simultaneous dual-contrastive streams |
+| Mode (Apple Silicon, JL-128 FP16 `63.6–67.1 MB`) | `Qwen3.6-35B-A3B` (MoE) | `Gemma-4-12B-it` (Dense) | Notes |
+| :--- | ---: | ---: | :--- |
+| `std_minp` (`T=0.8, min_p=0.05`) | 40.5 tok/s (100%) | 42.4 tok/s (100%) | Bare `mlx-lm` truncation baseline |
+| **`GRAIL v0.9`** (1-Sync Pure-GPU, no-fork) | **40.2 tok/s (99.3%)** | **36.0 tok/s (84.9%)** | **`0.18 ms/tok` overhead** on `Qwen3.6` (`+38%` on Gemma-4 vs `v0.5`) |
+| **`GRAIL v0.9`** (+ Batched `B=4` S1/P-Fork) | **33.5 tok/s (82.7%)** | **31.8 tok/s (75.0%)** | **`+43%` faster** vs `v0.8` sequential fork (`23.4 tok/s`) |
+| **`GRAIL-SC v0.9`** (1-Sync Batched `B=2`, no-fork) | **33.9 tok/s (83.7%)** | **32.0 tok/s (75.5%)** | **`2.17×–2.22×` faster** vs `v0.5` (`15.6 / 14.4 tok/s`) |
+| **`GRAIL-SC v0.9`** (`B=2` + Batched `B=8` Fork + Anchor) | **27.1 tok/s (66.9%)** | **25.5 tok/s (60.1%)** | **`+37%` faster** vs `v0.7` seq-fork (`19.8 tok/s`) |
+| **`GRAIL-SMC v0.9`** (1-Sync Sentence-Aligned `B=4`) | **20.5 tok/s (50.6%)** | **24.1 tok/s (56.8%)** | 4 live trajectories (`B=4` scales better on dense models) |
+| **`GRAIL-SC-SMC v0.9`** (1-Sync Sentence-Aligned `K=3, B=6`) | **18.6 tok/s (45.9%)** | **17.1 tok/s (40.3%)** | 6 simultaneous dual-contrastive streams |
 
-### 2. `v0.8.0` Breakthroughs & Head-to-Head vs. Published Samplers (Steps 94 & 95, Stock `Qwen3.6-35B-A3B`, `0 MB`)
+### 2. `v0.9.0` Breakthroughs & Head-to-Head vs. Published Samplers (Steps 94, 95 & 100, Stock `Qwen3.6-35B-A3B`, `0 MB`)
 
 Mean across the exact same 4 raw-doc prompts (2 technical + 2 literary), judged blindly on 1–10 Accuracy / Coherence / Naturalness by an independent model family (`Gemma-4-12B-it`):
 
@@ -205,15 +208,14 @@ Mean across the exact same 4 raw-doc prompts (2 technical + 2 literary), judged 
 | `XTC` (Standalone) | 17.0% (67.9%) | 80.8% | 74.7% | 74.3% | 6.7% | 0.239 | 0 | 7.8 / 8.8 / 7.8 |
 | `Eta` (Hewitt et al. 2022) | 18.9% (70.8%) | 73.6% | 65.5% | 3.3% | 12.7% | 0.242 | 0 | 8.0 / 9.0 / 8.8 |
 | **`GRAIL v0.7`** (Single-Stream) | 7.8% (30.5%) | **29.0%** | **36.7%** | 41.3% | 17.1% | 0.231 | **0** | 6.0 / 5.2 / 5.2 |
-| **`GRAIL-SC v0.7`** (Batched `B=2`) | 5.6% (21.9%) | **7.5%** | **2.6%** | **1.7%** | **18.0%** | **0.222** | **0** | 6.8 / 6.0 / 6.2 |
-| **`GRAIL-SC v0.8`** (`tail_floor=9.5 + Anchor + probe_temp=1.25`) | **14.9% (55.1%)** | **17.6%** | **28.0%** | **1.8%** | 15.2% | 0.288 | **0** | **7.5 / 8.5 / 7.8** |
-| **`GRAIL-SMC v0.7`** (Batched `B=4`) | **22.6% (87.3%)** | 50.6% | 70.3% | 43.5% | 16.4% | 0.257 | **0** | **7.8 / 7.2 / 7.0** |
-| **`GRAIL-SC-SMC v0.8`** (`K=3, B=6`) | **22.1% (88.2%)** | 48.6% | 48.6% | 26.0% | 13.8% | **0.211** | **0** | 8.7 / 6.7 / 6.7* |
+| **`GRAIL-SC v0.7`** (Batched `B=2`) | 5.6% (21.9%) | **7.5%** | **2.6%** | **1.7%** | **18.0%** | 0.222 | **0** | 6.8 / 6.0 / 6.2 |
+| **`GRAIL-SC v0.8`** (`tail_floor=9.5 + Anchor + probe_temp=1.25`) | 14.9% (55.1%) | **17.6%** | **28.0%** | **1.8%** | 15.2% | 0.288 | **0** | 7.5 / 8.5 / 7.8 |
+| **`GRAIL-SMC v0.9`** (Sentence-Aligned Forensic `B=4`) | **29.3% (89.6%)** | 62.4% | 76.4% | 74.1% | 14.6% | 0.238 | **0** | **8.0 / 8.0 / 7.8** |
+| **`GRAIL-SC-SMC v0.9`** (Sentence-Aligned Forensic `K=3, B=6`) | **24.8% (98.8%)** | **25.7%** | 41.5% | **2.7%** | 11.8% | **0.201** | **0** | **8.0 / 8.5 / 8.0** |
 
-*\* Valid 3/4 judge parses on raw-doc; on the 589-word Chat Systems Essay (`chat_btrees_long`, Step 95), **`GRAIL-SC v0.8`** (`sc_tf95_anchor`) scored **Judge `9 / 9 / 9`** (`sc_tf95`: **`9 / 10 / 9`**!) while sweeping **`Desklib 4.1% | TMR0 1.8% | ModB0 1.7% | stEcho 0.124 | anti = 0`** and lifting late-essay LLR **`3.6×`** (`0.103 → 0.368`; **`10.7×`** on `tech_btrees`: `0.136 → 1.458`).*
-
-- **`tail_floor_nats=9.5` + Anchor-Refresh (`neg_refresh_window=96`) + `probe_temp=1.25` (`GRAIL-SC v0.8`)** jumps blind cross-family judge **Coherence from `6.0 → 8.5 / 10` (`+2.5`)** and **Naturalness `6.2 → 7.8` (`+1.6`)** while nearly tripling `Mesmer-9B` (`5.6% → 14.9%`, `55.1%` peak), keeping `ModB0 = 1.8%`, `anti = 0`, and lifting late-essay contrastive LLR `3.1×` mean (`0.206 → 0.642`).
-- **`GRAIL-SC-SMC v0.8` (`K=3, B=6`)** hits **`88.2%` `Mesmer-9B` HUMAN** on literary prose (`2.2%` Desklib / `1.6%` ModB0 / `anti = 0` / Judge `9/8/8`) and lowest stem echo (`0.211`), while **`GRAIL-SMC` (`B=4`)** holds the **#1 `Mesmer-9B` technical peak (`87.3%` HUMAN)**.
+- **`GRAIL-SC-SMC v0.9` (`K=3, B=6`, Step 100)** delivers our strongest overall stock-model balance: **`98.8%` `Mesmer-9B` peak (`lit_boredom`, Judge `9 / 9 / 9`, `Desklib 1.5%`, `ModB0 5.1%`)**, **`25.7%` mean `Desklib`** (`0.4%` on `tech_btrees`, `2.1%` on `tech_kvquant`, `1.5%` on `lit_boredom`), **`2.7%` mean `ModB0`**, **lowest stem echo (`0.201`)**, **`0/5` antithesis**, and **blind judge `8.0 / 8.5 / 8.0`** (beating `DRY` and `XTC` on Accuracy & Naturalness while cutting `Desklib` `3.7×` and `ModB0` `27×` lower). On the 589-word chat systems essay (`chat_btrees_long`), it swept all three encoders (**`Desklib 2.4% | TMR0 1.5% | ModB0 2.2% | anti = 0`**) at **Judge `9 / 10 / 9`**!
+- **`GRAIL-SMC v0.9` (`B=4`, Step 100)** sets a new **#1 `Mesmer-9B` mean (`29.3%`, `89.6%` lit peak, `26.9%` `tech_kvquant`)** across all tested samplers while lifting blind judge quality to **`8.0 / 8.0 / 7.8`** with `0` antithesis.
+- **`GRAIL-SC v0.9` (`B=2` + Batched `B=8` Fork + Anchor, `26–28 tok/s`)** lifts raw-doc blind judge Accuracy to **`8.8 / 8.0 / 8.0`** (and **`9 / 10 / 9`** on the 592-word chat essay at **`28.1 tok/s`**).
 
 ### 3. Cross-Family Mechanistic Diagnostics: Final-Layer Law-5 Collapse & Clause-Start Wave (Steps 93 & 96)
 
@@ -239,7 +241,7 @@ Mean across the exact same 4 raw-doc prompts (2 technical + 2 literary), judged 
 | `Qwen3.6-35B-A3B` | **`GRAIL-SC v0.5`** (dual-stream) | 15.6 | **24.3%** | **2.9%** | **3.9%** | 6.0% | **2.8%** | **4.85** | 0.128 | 0 |
 
 - Standouts (clean chat mode, zero war-story framing): `Qwen3.6` + `GRAIL-SC v0.5` on `real_tech_1` (`798w`) hit **Desklib `4.3%` / TMR0 `1.6%` / ModB0 `1.4%` / Slop `1.000`**; `real_tech_2` (`794w`) hit **`0.6%` / `1.5%` / `5.8%`**; single-stream `Gemma-4` + `GRAIL v0.5` (`26.7 tok/s`) on `real_tech_2` (`750w`) hit **`7.8%` / `1.5%` / `2.5%`**.
-- **Honest limit:** In chat-assistant mode on 2026 stock RLHF models, `GRAIL`/`GRAIL-SC` sweeps all three neural encoders (`4.1% / 1.8% / 1.7%` on `589w` technical prose, Judge `9 / 9 / 9`) while `Mesmer-9B` remains at `0.0%` due to Law-5 final-layer chat-role collapse. Stripping the chat role via `auto_document_frame` lifts 100% stock `Qwen3.6` + `GRAIL-SC` / `GRAIL-SMC` to **`14.9%–22.6%` mean / `81.7%–87.3%` technical & `88.2%–97.1%` literary peak `Mesmer P(H)`**.
+- **Honest limit:** In chat-assistant mode on 2026 stock RLHF models, `GRAIL`/`GRAIL-SC`/`GRAIL-SC-SMC` sweeps all three neural encoders (`2.4% / 1.5% / 2.2%` on `589w` technical prose, Judge `9 / 10 / 9`) while `Mesmer-9B` remains at `0.0%` due to Law-5 final-layer chat-role collapse. Stripping the chat role via `auto_document_frame` lifts 100% stock `Qwen3.6` + `GRAIL-SC` / `GRAIL-SMC` to **`24.8%–29.3%` mean / `81.7%–87.3%` technical & `95.8%–98.8%` literary peak `Mesmer P(H)`**.
 
 ### 5. Cross-Architecture Stock LLM Benchmark (Step 65, 138 Essays, Raw Document Framing)
 

@@ -56,6 +56,7 @@ class _DummyTokenizer:
             ",": 30,
             " but": 31,
             " hangs": 32,
+            ":": 33,
         }
         self._inv = {v: k for k, v in self._vocab.items()}
 
@@ -553,11 +554,36 @@ def test_v08_tail_floor_and_probe_temp() -> None:
     assert math.isinf(float(out_e[2].item())) and float(out_e[2].item()) < 0
     assert g_e > g_b  # Temperature-equalized JSD gate wakes up faster in sharp RLHF peaks
 
-    # 3. v0.8.0 preset checks
+    # 3. v0.9.0 preset, colon/semicolon cooldown, editorial frame, & web-artifact checks
     g_gold = GrailConfig.goldilocks()
-    assert g_gold.tail_floor_nats == 9.5 and g_gold.anti_syntax_echo == 0.6
+    assert g_gold.tail_floor_nats == 9.5 and g_gold.anti_syntax_echo == 0.6 and g_gold.colon_semi_cooldown_steps == 28
     sc_st = GrailSCConfig.stock_technical()
-    assert sc_st.tail_floor_nats == 9.5 and sc_st.probe_temp == 1.25 and sc_st.neg_refresh_window == 96
+    assert sc_st.tail_floor_nats == 9.5 and sc_st.probe_temp == 1.25 and sc_st.neg_refresh_window == 96 and sc_st.colon_semi_cooldown_steps == 28
+
+    proc_cs = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False,
+            colon_semi_cooldown_steps=28,
+        ),
+    )
+    proc_cs._prompt_len = 1
+    proc_cs._ingest_last_token(33)  # ":" arms colon_semi_cool
+    assert proc_cs.state["colon_semi_cool"] == 28
+    z_cs = torch.full((V,), -6.0)
+    z_cs[15] = 2.5   # " apple"
+    z_cs[33] = 2.5   # ":"
+    z_cs[28] = 2.5   # ";"
+    out_cs = proc_cs._transform_1d(z_cs)
+    assert float(out_cs[33].item()) < float(out_cs[15].item()) - 1.0
+    assert float(out_cs[28].item()) < float(out_cs[15].item()) - 1.0
+
+    from grail_sampler import WEB_ARTIFACT_RE
+    assert WEB_ARTIFACT_RE.search("In the above animation, B-tree pages stay warm.") is not None
+    assert WEB_ARTIFACT_RE.search("Rewrite the above abstract in CVPR style.") is not None
+    assert WEB_ARTIFACT_RE.search("Boredom isn't quite like sleepiness.") is None
+    ed = auto_document_frame("Explain B-tree locality.", "B-Tree Page Locality", style="editorial")
+    assert ed == "B-Tree Page Locality\n\n"
 
 
 class TestGrailTorchProcessor(unittest.TestCase):

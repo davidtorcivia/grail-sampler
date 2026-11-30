@@ -22,6 +22,7 @@ import numpy as np
 from .common import (
     LATINATE_NOM_RE,
     RLHF_BLOAT_WORDS,
+    WEB_ARTIFACT_RE,
     GrailConfig,
     GrailSCConfig,
     antithesis_count,
@@ -29,7 +30,7 @@ from .common import (
     stem_echo_score,
     surprisal_psd_metrics,
 )
-from .mlx_grail import BAD_OPENER_RE, GrailSampler, _compiled_prestep_batch
+from .mlx_grail import BAD_OPENER_RE, GrailSampler
 from .mlx_grail_sc import GrailSCSampler, SYNTHETIC_CHAT_RE, merge_mlx_caches
 
 
@@ -87,6 +88,8 @@ class GrailSMCSampler:
             sc -= 2.2
         if BAD_OPENER_RE.search(btxt):
             sc -= 4.5
+        if WEB_ARTIFACT_RE.search(btxt):
+            sc -= 6.0
         if cfg.anti_antithesis > 0.0:
             anti_n = antithesis_count(btxt)
             if anti_n > 0:
@@ -99,6 +102,26 @@ class GrailSMCSampler:
             sc -= 4.5
         if re.match(r"^(?:#|\*|-|\d+\.)", btxt):
             sc -= 5.0
+
+        # Forensic Mesmer-aligned trajectory hygiene: plain vocabulary, low colon/semicolon spam, sentence burstiness
+        ws_b = re.findall(r"[A-Za-z']+", btxt)
+        if len(ws_b) >= 16:
+            wlen_b = sum(len(w) for w in ws_b) / len(ws_b)
+            if wlen_b > 5.05:
+                sc -= 3.0 * (wlen_b - 5.05)
+        sents_b = [s.strip() for s in re.split(r"[.!?]+", btxt) if len(s.strip().split()) >= 3]
+        if sents_b:
+            cs_rate = (btxt.count(":") + btxt.count(";")) / len(sents_b)
+            if cs_rate > 0.14:
+                sc -= 2.2 * (cs_rate - 0.14) / 0.14
+        if len(full_toks) >= 80:
+            sents_f = [len(s.strip().split()) for s in re.split(r"[.!?]+", ftxt) if len(s.strip().split()) >= 3]
+            if len(sents_f) >= 4:
+                sstd_f = float(np.std(sents_f))
+                if sstd_f >= 7.0:
+                    sc += 0.45 * min(1.5, (sstd_f - 7.0) / 5.0)
+                elif sstd_f < 4.0:
+                    sc -= 0.75
 
         # Global trajectory anti-echo, information density (zlib), & nominalization hygiene
         if len(full_toks) >= 60:
@@ -145,12 +168,13 @@ class GrailSMCSampler:
         cfg: GrailConfig | None = None,
         n_particles: int = 4,
         resample_every: int = 48,
+        sentence_align: bool = True,
         seed: int = 42,
         max_new: int = 1000,
         title_hint: str = "",
         anchor_copy_text: str = "",
     ) -> dict[str, Any]:
-        """Run batched B=n_particles continuous Fisher-Rao SMC decoding on single-stream `GrailSampler`."""
+        """Run 1-sync pure-GPU batched B=n_particles continuous Fisher-Rao SMC decoding."""
         from mlx_lm.models.cache import make_prompt_cache
 
         assert isinstance(self.sampler, GrailSampler), "Use generate_sc() for GrailSCSampler."
@@ -163,6 +187,7 @@ class GrailSMCSampler:
             else self.sampler._build_q_basis(prompt_content, exclude_meta=True)
         )
         prompt_stems = self.sampler._extract_prompt_stems(f"{title_hint} {prompt_content}")
+        prompt_stem_mask = self.sampler._build_prompt_stem_mask(prompt_stems)
         copy_trigrams = self.sampler._build_copy_trigrams(anchor_copy_text) if anchor_copy_text else None
         title_lo = title_hint.strip().lower()
         p_alphas = [c for c in prompt_content if c.isalpha()]
@@ -191,74 +216,20 @@ class GrailSMCSampler:
         for step in range(max_new):
             if all(done):
                 break
-            # 2-eval batch-vectorized sampling across all B particles (replaces 2*B Metal syncs with 2!)
-            z_b = mx.where(self.sampler.ban_mask[None, :], -mx.inf, z_batch) if self.sampler.ban_mask is not None else z_batch
-            if prompt_is_latin:
-                z_b = mx.where(self.sampler.non_latin_mask[None, :], z_b - 12.0, z_b)
-            if copy_trigrams:
-                z_rows = []
-                touched_ct = False
-                for bi in range(B):
-                    zr = z_b[bi]
-                    if (not done[bi]) and len(states[bi]["last_two_ids"]) == 2:
-                        banned_next = copy_trigrams.get(states[bi]["last_two_ids"])
-                        if banned_next:
-                            b_ids = [t for t in banned_next if 0 <= t < self.sampler.vocab_size and t not in self.sampler.exempt_set]
-                            if b_ids:
-                                zr = zr.at[mx.array(b_ids, dtype=mx.int32)].add(-14.0)
-                                touched_ct = True
-                    z_rows.append(zr)
-                if touched_ct:
-                    z_b = mx.stack(z_rows, axis=0)
-
-            lse_b, cand_ids_b, cand_vals_b, p_k_b, H_b, V_b, ws_mass_b, top1_ws_b = _compiled_prestep_batch(
-                z_b, self.sampler.ws_mask
-            )
-            # SYNC #1: ONE single eval for all B particles
-            mx.eval(lse_b, H_b, V_b, ws_mass_b, top1_ws_b, cand_ids_b, p_k_b)
-
-            lse_l = lse_b.tolist()
-            H_l = H_b.tolist()
-            V_l = V_b.tolist()
-            ws_l = ws_mass_b.tolist()
-            t1_l = top1_ws_b.tolist()
-            cids_all = cand_ids_b.tolist()
-            pk_all = p_k_b.tolist()
-
-            z_out_list = [
-                z_b[bi]
-                if done[bi]
-                else self.sampler._build_word_boundary_logits(
-                    z_b[bi],
-                    float(lse_l[bi]),
-                    cand_ids_b[bi],
-                    cand_vals_b[bi],
-                    p_k_b[bi],
-                    float(H_l[bi]),
-                    float(V_l[bi]),
-                    float(ws_l[bi]),
-                    bool(t1_l[bi]),
-                    states[bi],
-                    q_basis,
-                    cfg,
-                    rngs[bi],
-                    allow_thermostat=(step >= resample_every),
-                    prompt_stems=prompt_stems,
-                    cids_list=cids_all[bi],
-                    p_list_pre=pk_all[bi],
-                )
-                for bi in range(B)
-            ]
             mx.random.seed(seed + step * 37)
-            nxt_b = mx.random.categorical(mx.stack(z_out_list, axis=0))
-            z_n = mx.take_along_axis(z_b, nxt_b[:, None], axis=-1)[:, 0]
-            # SYNC #2: ONE single eval for all B sampled tokens
-            mx.eval(nxt_b, z_n)
-
-            nxts = [int(x) for x in nxt_b.tolist()]
-            zn_l = z_n.tolist()
+            nxts, step_surps = self.sampler._sample_batch(
+                z_batch,
+                states,
+                q_basis,
+                cfg,
+                rngs,
+                prompt_is_latin=prompt_is_latin,
+                allow_thermostat=(step >= resample_every),
+                prompt_stem_mask=prompt_stem_mask,
+                copy_trigrams=copy_trigrams,
+                skip_mask=done,
+            )
             nxt_ids = [eos_pad] * B
-            step_surps = [0.0] * B
             newly_emitted: list[int] = []
             for bi in range(B):
                 if done[bi]:
@@ -269,7 +240,6 @@ class GrailSMCSampler:
                     nxt_ids[bi] = nxt
                     continue
                 nxt_ids[bi] = nxt
-                step_surps[bi] = float(lse_l[bi] - zn_l[bi])
                 newly_emitted.append(bi)
 
             if all(done):
@@ -281,13 +251,20 @@ class GrailSMCSampler:
             z_batch = lm(t_in, cache=bcache)[:, -1, :].astype(mx.float32)
             mx.async_eval(z_batch)
 
+            sent_ends = 0
             for bi in newly_emitted:
                 toks_all[bi].append(nxt_ids[bi])
                 surps_all[bi].append(step_surps[bi])
-                self.sampler._update_state(states[bi], nxt_ids[bi], step_surps[bi])
+                piece = self.sampler._update_state(states[bi], nxt_ids[bi], step_surps[bi], cfg.colon_semi_cooldown_steps)
+                if any(ch in piece for ch in (".", "!", "?")):
+                    sent_ends += 1
 
             seg_len = (step + 1) - seg_start
-            if seg_len >= resample_every and (step + 1) < max_new - 16:
+            want_resample = (
+                (seg_len >= resample_every + 20)
+                or (seg_len >= resample_every and ((not sentence_align) or sent_ends >= 1))
+            )
+            if want_resample and (step + 1) < max_new - 16:
                 scores: list[tuple[float, int, np.ndarray | None]] = []
                 for bi in range(B):
                     seg_t = toks_all[bi][seg_start:]
@@ -376,12 +353,13 @@ class GrailSMCSampler:
         cfg: GrailSCConfig | None = None,
         n_particles: int = 3,
         resample_every: int = 44,
+        sentence_align: bool = True,
         seed: int = 42,
         max_new: int = 1000,
         title_hint: str = "",
         anchor_copy_text: str = "",
     ) -> dict[str, Any]:
-        """Run batched B=2*n_particles Dual-Stream GRAIL-SC-SMC (pos + neg for all particles in ONE forward pass!)."""
+        """Run 1-sync pure-GPU batched B=2*n_particles Dual-Stream GRAIL-SC-SMC."""
         from mlx_lm.models.cache import make_prompt_cache
 
         assert isinstance(self.sampler, GrailSCSampler), "Use generate() for GrailSampler."
@@ -394,6 +372,7 @@ class GrailSMCSampler:
             else self.sampler._build_q_basis(prompt_content, exclude_meta=True)
         )
         prompt_stems = self.sampler._extract_prompt_stems(f"{title_hint} {prompt_content}")
+        prompt_stem_mask = self.sampler._build_prompt_stem_mask(prompt_stems)
         copy_trigrams = self.sampler._build_copy_trigrams(anchor_copy_text) if anchor_copy_text else None
         title_lo = title_hint.strip().lower()
         p_alphas = [c for c in prompt_content if c.isalpha()]
@@ -435,7 +414,7 @@ class GrailSMCSampler:
                 cfg,
                 prompt_is_latin=prompt_is_latin,
                 allow_thermostat=(step >= resample_every),
-                prompt_stems=prompt_stems,
+                prompt_stem_mask=prompt_stem_mask,
                 copy_trigrams=copy_trigrams,
                 skip_mask=done,
             )
@@ -463,14 +442,21 @@ class GrailSMCSampler:
             zn_batch = z_all[K:]
             mx.async_eval(zp_batch, zn_batch)
 
+            sent_ends = 0
             for bi in newly_emitted:
                 toks_all[bi].append(nxt_ids[bi])
                 surps_all[bi].append(step_surps[bi])
                 llrs_all[bi].append(step_llrs[bi])
-                self.sampler._update_state(states[bi], nxt_ids[bi], step_surps[bi], step_llrs[bi])
+                piece = self.sampler._update_state(states[bi], nxt_ids[bi], step_surps[bi], step_llrs[bi], cfg.colon_semi_cooldown_steps)
+                if any(ch in piece for ch in (".", "!", "?")):
+                    sent_ends += 1
 
             seg_len = (step + 1) - seg_start
-            if seg_len >= resample_every and (step + 1) < max_new - 16:
+            want_resample = (
+                (seg_len >= resample_every + 20)
+                or (seg_len >= resample_every and ((not sentence_align) or sent_ends >= 1))
+            )
+            if want_resample and (step + 1) < max_new - 16:
                 scores: list[tuple[float, int, np.ndarray | None]] = []
                 for bi in range(K):
                     sc, vec = self._score_segment(
