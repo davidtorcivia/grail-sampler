@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="415" viewBox="0 0 920 415" role="img">
+  <rect x="0.5" y="0.5" width="919" height="414" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="32" y="38" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0F172A">Two-Sided Goldilocks Thermostat Sweep (Step 88, 24 x 900w Essays on Artaud v3-tech-RL130)</text>
+  <text x="32" y="58" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569">Comparing Literary Mesmer P(Human) (higher better) against Tech ModB0 AI% (lower better). Shows why flat &gt;= 0.32 and bursty_cadence were cut.</text>
+  <rect x="32" y="72" width="12" height="12" rx="2" fill="#0D9488"/>
+  <text x="50" y="82.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Literary Mesmer P(Human)% (Higher Better)</text>
+  <rect x="308.0" y="72" width="12" height="12" rx="2" fill="#2563EB"/>
+  <text x="326.0" y="82.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Technical ModB0 AI% (Lower Better)</text>
+  <rect x="542.0" y="72" width="12" height="12" rx="2" fill="#D97706"/>
+  <text x="560.0" y="82.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Desklib AI% All-4 (Lower Better)</text>
+  <rect x="764.0" y="72" width="12" height="12" rx="2" fill="#DC2626"/>
+  <text x="782.0" y="82.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Rejected Regimes (Mesmer Collapsed)</text>
+  <line x1="58" y1="334.0" x2="882" y2="334.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="50" y="338.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#475569">0%</text>
+  <line x1="58" y1="264.5" x2="882" y2="264.5" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="50" y="268.5" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#475569">20%</text>
+  <line x1="58" y1="194.9" x2="882" y2="194.9" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="50" y="198.9" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#475569">40%</text>
+  <line x1="58" y1="125.4" x2="882" y2="125.4" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="50" y="129.4" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#475569">60%</text>
+  <line x1="58" y1="334" x2="882" y2="334" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="83.7" y="143.1" width="26" height="190.9" rx="3" fill="#0D9488"/>
+  <text x="96.7" y="139.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">54.9</text>
+  <rect x="113.7" y="159.1" width="26" height="174.9" rx="3" fill="#2563EB"/>
+  <text x="126.7" y="155.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">50.3</text>
+  <rect x="143.7" y="329.8" width="26" height="4.2" rx="3" fill="#D97706"/>
+  <text x="156.7" y="325.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.2</text>
+  <text x="126.7" y="351" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#0F172A">g1_calm_base</text>
+  <text x="126.7" y="366" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">flat=0, cool=0</text>
+  <text x="126.7" y="380" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">Slop 0.71</text>
+  <rect x="221.0" y="209.9" width="26" height="124.1" rx="3" fill="#0D9488"/>
+  <text x="234.0" y="205.9" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">35.7</text>
+  <rect x="251.0" y="285.3" width="26" height="48.7" rx="3" fill="#2563EB"/>
+  <text x="264.0" y="281.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">14.0</text>
+  <rect x="281.0" y="332.0" width="26" height="2.0" rx="3" fill="#D97706"/>
+  <text x="294.0" y="328.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">0.5</text>
+  <text x="264.0" y="351" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#0F172A">g2_noxtc</text>
+  <text x="264.0" y="366" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">flat=0.24, cool=0.12</text>
+  <text x="264.0" y="380" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">Slop 0.75</text>
+  <rect x="338.7" y="108" width="125.3" height="226" rx="6" fill="#F0FDFA" opacity="0.7"/>
+  <rect x="358.3" y="159.5" width="26" height="174.5" rx="3" fill="#0D9488"/>
+  <text x="371.3" y="155.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">50.2</text>
+  <rect x="388.3" y="328.4" width="26" height="5.6" rx="3" fill="#2563EB"/>
+  <text x="401.3" y="324.4" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.6</text>
+  <rect x="418.3" y="331.6" width="26" height="2.4" rx="3" fill="#D97706"/>
+  <text x="431.3" y="327.6" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">0.7</text>
+  <text x="401.3" y="351" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#0F172A">g3_goldilocks*</text>
+  <text x="401.3" y="366" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">flat=0.20, adXTC</text>
+  <text x="401.3" y="380" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#0D9488">Slop 1.00 ★</text>
+  <rect x="476.0" y="108" width="125.3" height="226" rx="6" fill="#F0FDFA" opacity="0.7"/>
+  <rect x="495.7" y="209.9" width="26" height="124.1" rx="3" fill="#0D9488"/>
+  <text x="508.7" y="205.9" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">35.7</text>
+  <rect x="525.7" y="327.7" width="26" height="6.3" rx="3" fill="#2563EB"/>
+  <text x="538.7" y="323.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.8</text>
+  <rect x="555.7" y="332.0" width="26" height="2.0" rx="3" fill="#D97706"/>
+  <text x="568.7" y="328.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">0.3</text>
+  <text x="538.7" y="351" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#0F172A">g6_minimal*</text>
+  <text x="538.7" y="366" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">flat=0.26, noXTC</text>
+  <text x="538.7" y="380" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#0D9488">Slop 1.00 ★</text>
+  <rect x="613.3" y="108" width="125.3" height="226" rx="6" fill="#FEF2F2" opacity="0.8"/>
+  <rect x="633.0" y="327.4" width="26" height="6.6" rx="3" fill="#DC2626"/>
+  <text x="646.0" y="323.4" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.9</text>
+  <rect x="663.0" y="328.8" width="26" height="5.2" rx="3" fill="#2563EB"/>
+  <text x="676.0" y="324.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.5</text>
+  <rect x="693.0" y="329.8" width="26" height="4.2" rx="3" fill="#D97706"/>
+  <text x="706.0" y="325.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.2</text>
+  <text x="676.0" y="351" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#DC2626">g4_hotfl (CUT)</text>
+  <text x="676.0" y="366" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">flat=0.32</text>
+  <text x="676.0" y="380" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">Overheated</text>
+  <rect x="750.7" y="108" width="125.3" height="226" rx="6" fill="#FEF2F2" opacity="0.8"/>
+  <rect x="770.3" y="328.1" width="26" height="5.9" rx="3" fill="#DC2626"/>
+  <text x="783.3" y="324.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.7</text>
+  <rect x="800.3" y="328.8" width="26" height="5.2" rx="3" fill="#2563EB"/>
+  <text x="813.3" y="324.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.5</text>
+  <rect x="830.3" y="327.7" width="26" height="6.3" rx="3" fill="#D97706"/>
+  <text x="843.3" y="323.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" fill="#0F172A">1.8</text>
+  <text x="813.3" y="351" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#DC2626">g5_burst (CUT)</text>
+  <text x="813.3" y="366" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">bursty_cadence</text>
+  <text x="813.3" y="380" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">Period tell</text>
+  <text x="32" y="402" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#475569">★ Shipped as GrailConfig.goldilocks() (peak Mesmer 97.2% HUMAN, 4/4 Slop=1.000, 4/4 anti=0) and GrailConfig.minimal_goldilocks() (Desklib 0.3%).</text>
+</svg>

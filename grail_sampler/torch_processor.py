@@ -1,0 +1,1064 @@
+"""Drop-in PyTorch / HuggingFace `LogitsProcessor` implementation of GRAIL and GRAIL-SC.
+
+Usage with HuggingFace `transformers`:
+
+    from grail_sampler import GrailConfig, GrailLogitsProcessor
+
+    lm_weight = model.get_output_embeddings().weight
+    proc = GrailLogitsProcessor(
+        tokenizer,
+        lm_weight,
+        prompt_text=prompt,
+        cfg=GrailConfig.goldilocks(),
+    )
+    out = model.generate(
+        **inputs,
+        do_sample=True,
+        temperature=1.0,
+        top_p=1.0,
+        logits_processor=[proc],
+        max_new_tokens=1024,
+    )
+
+Zero extra model weights (0 MB), zero model hooks, works with any tokenizer and architecture.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Iterable
+
+import torch
+
+from .common import (
+    DEFAULT_NEG_RLHF_SYSTEM,
+    DISCOURSE_CLICHE_STARTERS,
+    FUNC_WORDS,
+    LATINATE_NOM_RE,
+    RLHF_BLOAT_WORDS,
+    GrailConfig,
+    GrailSCConfig,
+    auto_document_frame,
+    decode_vocab_piece,
+    extract_prompt_stems,
+    self_echo_score,
+    stem_echo_score,
+)
+
+
+def _resolve_eos_ids(tokenizer: Any, eos_ids: Iterable[int] | None = None) -> set[int]:
+    out: set[int] = set()
+    if eos_ids is not None:
+        out.update(int(x) for x in eos_ids if x is not None and int(x) >= 0)
+    raw = getattr(tokenizer, "eos_token_id", None)
+    if isinstance(raw, int) and raw >= 0:
+        out.add(int(raw))
+    elif isinstance(raw, (list, tuple, set)):
+        out.update(int(x) for x in raw if isinstance(x, int) and x >= 0)
+    return out
+
+
+def _fisher_cov(p: torch.Tensor, u: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    eu = torch.sum(p * u)
+    ev = torch.sum(p * v)
+    return torch.sum(p * (u - eu) * (v - ev))
+
+
+def _fisher_center(p: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
+    return u - torch.sum(p * u)
+
+
+def riemann_compose_torch(
+    z_base: torch.Tensor,
+    deltas: list[tuple[torch.Tensor, float, bool]],
+    kl_budget: float = 0.30,
+) -> torch.Tensor:
+    """Fisher-Rao Gram-Schmidt composition inside an exact 2nd-order KL trust region."""
+    finite = torch.isfinite(z_base)
+    if not bool(torch.any(finite).item()):
+        return z_base
+
+    lp = z_base - torch.logsumexp(z_base, dim=-1)
+    p = torch.where(finite, torch.exp(lp), torch.zeros_like(z_base))
+    p = p / torch.clamp(torch.sum(p), min=1e-12)
+
+    need_orth_z = any(orth for _, w, orth in deltas if w != 0.0)
+    if need_orth_z:
+        z_safe = torch.where(finite, z_base, torch.zeros_like(z_base))
+        z_cent = _fisher_center(p, z_safe)
+        z_var = _fisher_cov(p, z_cent, z_cent)
+    else:
+        z_cent = None
+        z_var = None
+
+    basis: list[tuple[torch.Tensor, torch.Tensor]] = []
+    total = torch.zeros_like(z_base)
+
+    for raw_d, weight, orth_to_z in deltas:
+        if weight == 0.0:
+            continue
+        d = _fisher_center(p, torch.where(finite, raw_d, torch.zeros_like(raw_d)))
+        if orth_to_z and z_cent is not None and z_var is not None and float(z_var.item()) > 1e-6:
+            d = d - (_fisher_cov(p, d, z_cent) / torch.clamp(z_var, min=1e-6)) * z_cent
+        for bv, bvar in basis:
+            d = d - (_fisher_cov(p, d, bv) / torch.clamp(bvar, min=1e-6)) * bv
+        d = _fisher_center(p, d)
+        dvar = _fisher_cov(p, d, d)
+        if float(torch.sqrt(torch.clamp(dvar, min=0.0)).item()) > 1e-5:
+            basis.append((d, dvar))
+            total = total + weight * d
+
+    tot_norm = torch.sqrt(torch.clamp(_fisher_cov(p, total, total), min=0.0))
+    max_rad = math.sqrt(max(1e-6, 2.0 * kl_budget))
+    clip_scale = torch.clamp(max_rad / torch.clamp(tot_norm, min=1e-6), max=1.0)
+    return torch.where(finite, z_base + clip_scale * total, z_base)
+
+
+class _VocabTables:
+    """Precomputed vocabulary masks built once per tokenizer."""
+
+    def __init__(self, tokenizer: Any, vocab_size: int, device: torch.device, eos_ids: set[int] | None = None):
+        self.vocab_size = vocab_size
+        ws = torch.zeros(vocab_size, dtype=torch.bool)
+        aj = torch.zeros(vocab_size, dtype=torch.bool)
+        ex = torch.zeros(vocab_size, dtype=torch.bool)
+        disc = torch.zeros(vocab_size, dtype=torch.bool)
+        send = torch.zeros(vocab_size, dtype=torch.bool)
+        cext = torch.zeros(vocab_size, dtype=torch.bool)
+        emdash = torch.zeros(vocab_size, dtype=torch.bool)
+        lead_sp = torch.zeros(vocab_size, dtype=torch.bool)
+        nl_any = torch.zeros(vocab_size, dtype=torch.bool)
+        non_latin = torch.zeros(vocab_size, dtype=torch.bool)
+        nom_bloat = torch.zeros(vocab_size, dtype=torch.bool)
+        eos_mask = torch.zeros(vocab_size, dtype=torch.bool)
+
+        exempt_set: set[int] = set()
+        stem5_by_tid: dict[int, str] = {}
+        nom_tids: set[int] = set()
+
+        vocab = tokenizer.get_vocab()
+        is_byte_bpe = any(("Ġ" in k or "âĢĶ" in k or "Ċ" in k) for k in vocab)
+        for piece, tid in vocab.items():
+            if tid < 0 or tid >= vocab_size:
+                continue
+            raw, is_nl = decode_vocab_piece(piece, is_byte_bpe)
+            clean = raw.strip().lower()
+            if not raw:
+                ws[tid] = True
+                ex[tid] = True
+                exempt_set.add(int(tid))
+                if is_nl:
+                    non_latin[tid] = True
+                continue
+            ch0 = raw[0]
+            if ch0 == " ":
+                lead_sp[tid] = True
+            if ch0 in (" ", "\n", "\t") or (not ch0.isalnum()):
+                ws[tid] = True
+            elif ch0.isalpha():
+                aj[tid] = True
+            else:
+                ws[tid] = True
+
+            if not clean or clean in FUNC_WORDS or not any(c.isalpha() for c in clean) or len(clean) <= 2:
+                ex[tid] = True
+                exempt_set.add(int(tid))
+            if clean and clean.isalpha() and len(clean) >= 5 and clean not in FUNC_WORDS:
+                stem5_by_tid[int(tid)] = clean[:5]
+            if clean in DISCOURSE_CLICHE_STARTERS:
+                disc[tid] = True
+            if raw in (".", "!", "?", '."', ".”"):
+                send[tid] = True
+            if raw in (",", ";", ", ") or clean in ("which", "whereas", "because", "although", "since", "where", "while", "unless"):
+                cext[tid] = True
+            if ("—" in raw) or ("--" in raw) or ("–" in raw):
+                emdash[tid] = True
+            if "\n" in raw:
+                nl_any[tid] = True
+            if is_nl:
+                non_latin[tid] = True
+            if bool(ws[tid].item()) and clean and clean.isalpha() and (
+                clean in RLHF_BLOAT_WORDS or (len(clean) >= 9 and LATINATE_NOM_RE.match(clean))
+            ):
+                nom_bloat[tid] = True
+                nom_tids.add(int(tid))
+
+        for eid in eos_ids or set():
+            if 0 <= eid < vocab_size:
+                eos_mask[eid] = True
+
+        self.ws_mask = ws.to(device)
+        self.aj_mask = aj.to(device)
+        self.ex_mask = ex.to(device)
+        self.disc_mask = disc.to(device)
+        self.send_mask = send.to(device)
+        self.cext_mask = cext.to(device)
+        self.emdash_mask = emdash.to(device)
+        self.lead_sp_mask = lead_sp.to(device)
+        self.nl_mask = nl_any.to(device)
+        self.non_latin_mask = non_latin.to(device)
+        self.nom_mask = nom_bloat.to(device)
+        self.eos_mask = eos_mask.to(device)
+        self.exempt_set = exempt_set
+        self.stem5_by_tid = stem5_by_tid
+        self.nom_tids = nom_tids
+
+    def ensure_size(self, n: int) -> None:
+        """Pad boolean masks with False when a model's padded lm_head exceeds tokenizer vocab size."""
+        if n <= self.vocab_size:
+            return
+        pad_len = n - self.vocab_size
+        dev = self.ws_mask.device
+        pad = torch.zeros(pad_len, dtype=torch.bool, device=dev)
+        for attr in (
+            "ws_mask", "aj_mask", "ex_mask", "disc_mask", "send_mask", "cext_mask",
+            "emdash_mask", "lead_sp_mask", "nl_mask", "non_latin_mask", "nom_mask", "eos_mask",
+        ):
+            setattr(self, attr, torch.cat([getattr(self, attr), pad], dim=0))
+        self.vocab_size = n
+
+
+def _build_q_basis_torch(
+    tokenizer: Any,
+    lm_norm: torch.Tensor | None,
+    vocab_size: int,
+    exempt_set: set[int],
+    device: torch.device,
+    text: str,
+) -> torch.Tensor | None:
+    if lm_norm is None or not text:
+        return None
+    ids = tokenizer.encode(text, add_special_tokens=False)
+    uniq, seen = [], set()
+    for tid in ids:
+        if 0 <= tid < vocab_size and tid not in exempt_set and tid not in seen:
+            seen.add(tid)
+            uniq.append(tid)
+    if not uniq:
+        return None
+    vecs = lm_norm[torch.tensor(uniq, device=device, dtype=torch.long)]
+    _, s, vh = torch.linalg.svd(vecs, full_matrices=False)
+    keep = s > 1e-3
+    if not bool(torch.any(keep).item()):
+        return None
+    return vh[keep].T.contiguous()
+
+
+def _build_copy_trigrams_torch(tokenizer: Any, text: str) -> dict[tuple[int, int], set[int]]:
+    if not text:
+        return {}
+    ids = tokenizer.encode(text, add_special_tokens=False)
+    out: dict[tuple[int, int], set[int]] = {}
+    for i in range(len(ids) - 2):
+        out.setdefault((int(ids[i]), int(ids[i + 1])), set()).add(int(ids[i + 2]))
+    return out
+
+
+class GrailLogitsProcessor:
+    """Drop-in HuggingFace / PyTorch `LogitsProcessor` for single-stream GRAIL decoding.
+
+    Compatible with `transformers.LogitsProcessor` (callable `(input_ids, scores) -> scores`).
+    Pass `do_sample=True, temperature=1.0, top_p=1.0` to `model.generate(...)`.
+    """
+
+    def __init__(
+        self,
+        tokenizer: Any,
+        lm_head_weight: torch.Tensor | None = None,
+        prompt_text: str = "",
+        cfg: GrailConfig | None = None,
+        device: torch.device | str | None = None,
+        anchor_copy_text: str = "",
+        eos_ids: Iterable[int] | None = None,
+        vocab_size: int | None = None,
+    ):
+        self.tok = tokenizer
+        self.cfg = cfg or GrailConfig()
+        self.device = torch.device(device) if device is not None else (
+            lm_head_weight.device if lm_head_weight is not None else torch.device("cpu")
+        )
+        if lm_head_weight is not None:
+            w = lm_head_weight.detach().to(device=self.device, dtype=torch.float32)
+            self.lm_norm: torch.Tensor | None = w / torch.clamp(torch.norm(w, dim=-1, keepdim=True), min=1e-8)
+            self.vocab_size = int(w.shape[0])
+        else:
+            self.lm_norm = None
+            self.vocab_size = int(vocab_size) if vocab_size is not None else len(tokenizer.get_vocab())
+
+        resolved_eos = _resolve_eos_ids(tokenizer, eos_ids)
+        self.tbl = _VocabTables(tokenizer, self.vocab_size, self.device, eos_ids=resolved_eos)
+        self.q_basis = _build_q_basis_torch(
+            tokenizer, self.lm_norm, self.vocab_size, self.tbl.exempt_set, self.device, prompt_text
+        )
+        self.prompt_stems = extract_prompt_stems(prompt_text)
+        p_alphas = [c for c in prompt_text if c.isalpha()]
+        self.prompt_is_latin = (not p_alphas) or (sum(1 for c in p_alphas if ord(c) < 0x0250) / len(p_alphas) > 0.85)
+        self.idx_6 = torch.arange(6, device=self.device, dtype=torch.long)
+        self.copy_trigrams = _build_copy_trigrams_torch(tokenizer, anchor_copy_text) or None
+        self.rng = torch.Generator(device="cpu").manual_seed(self.cfg.seed)
+        self.reset()
+
+    def reset(self) -> None:
+        self._prompt_len: int | None = None
+        self._last_base_lp: torch.Tensor | None = None
+        self.state: dict[str, Any] = {
+            "surp_win": [],
+            "prev_ends_alpha": False,
+            "prev_ends_hyphen": False,
+            "prev_alpha_hyphen": False,
+            "emdash_cool": 0,
+            "in_quotes": False,
+            "cur_sent_words": 0,
+            "cur_para_words": 0,
+            "sent_tok_pos": 0,
+            "clause_tok_pos": 0,
+            "sent_lens": [],
+            "recent_content": [],
+            "recent_stems": [],
+            "ema_fast": None,
+            "ema_slow": None,
+            "cur_sent_vec_sum": None,
+            "cur_sent_vec_cnt": 0,
+            "prev_sent_vec": None,
+            "last_two_ids": (),
+            "sub_clamps": 0,
+        }
+
+    def _ingest_last_token(self, nxt: int) -> None:
+        surp = 2.5
+        if self._last_base_lp is not None and 0 <= nxt < self._last_base_lp.numel():
+            surp = float(-self._last_base_lp[nxt].item())
+        st = self.state
+        piece = self.tok.decode([nxt])
+        st["surp_win"].append(surp)
+        if len(st["surp_win"]) > 64:
+            st["surp_win"].pop(0)
+
+        st["prev_ends_alpha"] = bool(piece and piece[-1].isalpha())
+        st["prev_ends_hyphen"] = bool(piece and piece.endswith(("-", "–", "—")))
+        st["prev_alpha_hyphen"] = bool(len(piece) >= 2 and piece[-1] == "-" and piece[-2].isalpha())
+        if ("—" in piece) or ("--" in piece):
+            st["emdash_cool"] = self.cfg.emdash_cooldown_steps
+        elif st["emdash_cool"] > 0:
+            st["emdash_cool"] -= 1
+
+        if '"' in piece or "“" in piece or "”" in piece:
+            if piece.count('"') % 2 == 1:
+                st["in_quotes"] = not st["in_quotes"]
+            elif "“" in piece and "”" not in piece:
+                st["in_quotes"] = True
+            elif "”" in piece and "“" not in piece:
+                st["in_quotes"] = False
+
+        if piece.startswith((" ", "\n")) or st["cur_sent_words"] == 0:
+            if any(ch.isalnum() for ch in piece):
+                st["cur_sent_words"] += 1
+                st["cur_para_words"] += 1
+        st["sent_tok_pos"] += 1
+        st["clause_tok_pos"] += 1
+        if "\n" in piece:
+            st["cur_para_words"] = 0
+            st["clause_tok_pos"] = 0
+        if any(ch in piece for ch in (",", ";", ":", "—")):
+            st["clause_tok_pos"] = 0
+        l2 = st["last_two_ids"]
+        st["last_two_ids"] = (int(nxt),) if not l2 else (int(l2[-1]), int(nxt))
+        if any(ch in piece for ch in (".", "!", "?")):
+            if st["cur_sent_words"] >= 2:
+                st["sent_lens"].append(st["cur_sent_words"])
+            if st["cur_sent_vec_sum"] is not None and st["cur_sent_vec_cnt"] >= 2:
+                sv = st["cur_sent_vec_sum"] / float(st["cur_sent_vec_cnt"])
+                st["prev_sent_vec"] = sv / torch.clamp(torch.norm(sv), min=1e-8)
+            st["cur_sent_vec_sum"] = None
+            st["cur_sent_vec_cnt"] = 0
+            st["cur_sent_words"] = 0
+            st["sent_tok_pos"] = 0
+            st["clause_tok_pos"] = 0
+
+        if nxt not in self.tbl.exempt_set:
+            st["recent_content"].append(nxt)
+            st5 = self.tbl.stem5_by_tid.get(int(nxt))
+            if st5:
+                st["recent_stems"].append(st5)
+            if self.lm_norm is not None and 0 <= nxt < self.lm_norm.shape[0]:
+                u_new = self.lm_norm[nxt]
+                st["cur_sent_vec_sum"] = u_new if st["cur_sent_vec_sum"] is None else (st["cur_sent_vec_sum"] + u_new)
+                st["cur_sent_vec_cnt"] += 1
+                ef, es = st["ema_fast"], st["ema_slow"]
+                ef = u_new if ef is None else (0.88 * ef + 0.12 * u_new)
+                es = u_new if es is None else (0.992 * es + 0.008 * u_new)
+                st["ema_fast"] = ef / torch.clamp(torch.norm(ef), min=1e-8)
+                st["ema_slow"] = es / torch.clamp(torch.norm(es), min=1e-8)
+
+    def _transform_1d(self, scores_1d: torch.Tensor) -> torch.Tensor:
+        cfg = self.cfg
+        st = self.state
+        z = scores_1d.to(device=self.device, dtype=torch.float32)
+        if z.numel() > self.tbl.vocab_size:
+            self.tbl.ensure_size(int(z.numel()))
+            self.vocab_size = self.tbl.vocab_size
+        lse_base = torch.logsumexp(z, dim=-1)
+        self._last_base_lp = z - lse_base
+
+        z_mod = z.clone()
+        if self.prompt_is_latin:
+            z_mod = torch.where(self.tbl.non_latin_mask[: z_mod.numel()], z_mod - 12.0, z_mod)
+        if self.copy_trigrams and len(st["last_two_ids"]) == 2:
+            banned_next = self.copy_trigrams.get(st["last_two_ids"])
+            if banned_next:
+                for b_id in banned_next:
+                    if 0 <= b_id < z_mod.numel() and b_id not in self.tbl.exempt_set:
+                        z_mod[b_id] = z_mod[b_id] - 14.0
+
+        k = min(96, int(z_mod.numel()))
+        cand_vals, cand_ids = torch.topk(z_mod, k=k, largest=True, sorted=True)
+        finite_k = torch.isfinite(cand_vals)
+        lp_k = cand_vals - torch.logsumexp(cand_vals, dim=-1)
+        p_k = torch.where(finite_k, torch.exp(lp_k), torch.zeros_like(cand_vals))
+        safe_lp = torch.where(finite_k, lp_k, torch.zeros_like(lp_k))
+        H = float(-torch.sum(p_k * safe_lp).item())
+        V = float(torch.sum(p_k * ((-safe_lp - H) ** 2)).item())
+        ws_mass = float(torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, torch.zeros_like(p_k))).item())
+        top1_is_ws = bool(self.tbl.ws_mask[cand_ids[0]].item())
+
+        # 1. Word-Boundary vs. Subword-Continuation Tail Split
+        if cfg.use_subword_split and (not top1_is_ws) and ws_mass < 0.20:
+            st["sub_clamps"] += 1
+            top_m = torch.max(z_mod)
+            keep = (z_mod >= (top_m + math.log(cfg.subword_min_p))) & (~self.tbl.nl_mask[: z_mod.numel()])
+            if not bool(torch.any(keep).item()):
+                keep = z_mod == top_m
+            out_sub = torch.where(keep, z_mod / cfg.subword_temp, torch.tensor(float("-inf"), device=self.device))
+            return out_sub.to(device=scores_1d.device, dtype=scores_1d.dtype)
+
+        n_tok = z_mod.numel()
+        if (not cfg.allow_poetry) and (
+            st["prev_ends_hyphen"] or (cfg.min_para_words > 0 and 0 < st["cur_para_words"] < cfg.min_para_words)
+        ):
+            z_mod = torch.where(self.tbl.nl_mask[:n_tok], z_mod - 10.0, z_mod)
+        if st["prev_alpha_hyphen"]:
+            z_mod = torch.where(self.tbl.lead_sp_mask[:n_tok], z_mod - 6.0, z_mod)
+        if cfg.use_emdash_cooldown and st["emdash_cool"] > 0:
+            z_mod = torch.where(self.tbl.emdash_mask[:n_tok], z_mod - 1.8, z_mod)
+        if cfg.use_subword_split and st["prev_ends_alpha"] and ws_mass >= 0.45:
+            lp_full = z_mod - lse_base
+            spurious_glue = self.tbl.aj_mask[:n_tok] & (lp_full < math.log(0.025))
+            z_mod = torch.where(spurious_glue, z_mod - 8.0, z_mod)
+
+        # 2. Homeostatic 64-Token Thermostat + Two-Sided Goldilocks Band
+        thermo_gain = 1.0
+        eff_temp = 1.0
+        flat_escape = False
+        s_bar = 2.60
+        r5_bar = 0.15
+        has_win16 = len(st["surp_win"]) >= 16
+        if has_win16:
+            s_bar = sum(st["surp_win"]) / len(st["surp_win"])
+            r5_bar = sum(1 for x in st["surp_win"] if x > 5.0) / len(st["surp_win"])
+        if cfg.use_thermostat and len(st["surp_win"]) >= 24:
+            if len(st["surp_win"]) >= 48 and (r5_bar < 0.06 or s_bar < 1.75):
+                flat_escape = True
+                thermo_gain = 1.45
+                eff_temp = 1.05
+            elif s_bar < 2.20 or r5_bar < 0.10:
+                thermo_gain = 1.35
+                eff_temp = 1.02
+            elif s_bar > 3.25 or r5_bar > 0.195:
+                thermo_gain = 0.25
+                eff_temp = 1.00
+            if cfg.flat_temp_boost > 0.0 and s_bar < 2.15:
+                deficit = min(1.0, max(0.0, (2.15 - s_bar) / 1.15))
+                eff_temp = max(eff_temp, 1.00 + cfg.flat_temp_boost * deficit)
+            elif cfg.hot_temp_cool > 0.0 and s_bar > 2.68:
+                excess = min(1.0, max(0.0, (s_bar - 2.68) / 0.65))
+                eff_temp = max(0.84, 1.00 - cfg.hot_temp_cool * excess)
+                thermo_gain = min(thermo_gain, max(0.25, 1.0 - 0.75 * excess))
+
+        stream_flat = has_win16 and (r5_bar < 0.135 or s_bar < 2.35)
+        at_clause_pivot = (st["sent_tok_pos"] <= 5) or (st["clause_tok_pos"] <= 2)
+        allow_cf_xtc = (not cfg.adaptive_cliff_xtc) or stream_flat
+        allow_xtc_here = allow_cf_xtc and ((not cfg.clause_phase_split) or at_clause_pivot)
+
+        in_quotes = st["in_quotes"]
+        if st["sent_tok_pos"] <= 1 and not in_quotes:
+            z_mod = torch.where(self.tbl.disc_mask[:n_tok], z_mod - 1.9, z_mod)
+
+        if cfg.use_cadence and (not in_quotes) and st["cur_sent_words"] >= 5:
+            recent_lens = st["sent_lens"][-2:]
+            csw = st["cur_sent_words"]
+            if cfg.hypotactic_cadence and csw <= 15 and ((not recent_lens) or recent_lens[-1] <= 20):
+                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod - 0.80, z_mod)
+                z_mod = torch.where(self.tbl.cext_mask[:n_tok], z_mod + 0.30, z_mod)
+            elif len(recent_lens) == 2 and all(l >= 22 for l in recent_lens) and 8 <= csw <= 15:
+                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod + 0.55, z_mod)
+            elif len(recent_lens) == 2 and all(l <= 13 for l in recent_lens) and csw <= 14:
+                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod - 0.50, z_mod)
+                z_mod = torch.where(self.tbl.cext_mask[:n_tok], z_mod + 0.25, z_mod)
+
+        cand_vals = z_mod[cand_ids]
+
+        # 3. Self-Adaptive Split-Support Cliff-Flip on top-6 head
+        if cfg.use_cliff_flip and allow_cf_xtc and (not in_quotes) and thermo_gain >= 0.5 and k >= 6:
+            p0, p1 = p_k[0], p_k[1]
+            r12 = p1 / torch.clamp(p0, min=1e-12)
+            m5 = torch.sum(p_k[:5])
+            t0_ex = self.tbl.ex_mask[cand_ids[0]]
+            p0_cap = 0.96 if flat_escape else 0.92
+            r12_min = 0.06 if flat_escape else 0.12
+            fire = (
+                (p0 > 1e-9) & (p1 > 1e-9) & (p0 <= p0_cap) & (~(t0_ex & (p0 > 0.72)))
+                & (r12 >= r12_min) & (r12 <= 0.85) & (m5 >= 0.82)
+            )
+            if bool(fire.item()):
+                beta = 0.45 if thermo_gain > 1.1 else 0.52
+                above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
+                hmask6 = (torch.cumsum((~above).to(torch.int32), dim=0) == 0) & torch.isfinite(cand_vals[:6])
+                z6 = cand_vals[:6]
+                neg_inf = torch.tensor(float("-inf"), device=self.device)
+                z_h = torch.where(hmask6, z6, neg_inf)
+                z_hf = torch.where(hmask6, beta * z6, neg_inf)
+                sh = torch.logsumexp(z_h, dim=0) - torch.logsumexp(z_hf, dim=0)
+                z6_new = torch.where(hmask6, beta * z6 + sh, z6)
+                cand_vals = torch.cat([z6_new, cand_vals[6:]], dim=0)
+
+        # 4. Split-Scale Morphological Stem Anti-Echo + Dual-Timescale Nullspace-Repel + Anti-Nominalization (KL <= kl_budget)
+        tangent_deltas: list[tuple[torch.Tensor, float, bool]] = []
+        cids_list = cand_ids.tolist()
+        if cfg.use_stem_anti_echo and (not in_quotes):
+            if self.lm_norm is not None:
+                valid_emb = cand_ids < self.lm_norm.shape[0]
+                safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
+                for ema_key, lam_base, tau_c, orth_q in (
+                    ("ema_fast", 1.25, 0.38, False),
+                    ("ema_slow", 0.95, 0.42, True),
+                ):
+                    u_cur = st[ema_key]
+                    if u_cur is not None:
+                        u_rep = (u_cur - (self.q_basis @ (self.q_basis.T @ u_cur))) if (orth_q and self.q_basis is not None) else u_cur
+                        un = float(torch.norm(u_rep).item())
+                        if un > 0.05:
+                            cos_sim = self.lm_norm[safe_cids] @ (u_rep / un)
+                            d_ns = -torch.where(
+                                self.tbl.ex_mask[cand_ids] | (~valid_emb),
+                                torch.zeros_like(cos_sim),
+                                torch.clamp(cos_sim - tau_c, min=0.0),
+                            )
+                            tangent_deltas.append((d_ns, lam_base * max(0.5, thermo_gain), False))
+
+            rc = st["recent_content"]
+            rs = st["recent_stems"]
+            p_stems = self.prompt_stems if cfg.protect_prompt_stems else set()
+            if len(rc) > 4:
+                cnt_t: dict[int, int] = {}
+                for tid in rc[-64:]:
+                    cnt_t[tid] = cnt_t.get(tid, 0) + 1
+                cnt_s: dict[str, int] = {}
+                for st5 in rs[-64:]:
+                    cnt_s[st5] = cnt_s.get(st5, 0) + 1
+                lf_vals = []
+                for tid in cids_list:
+                    if tid in self.tbl.exempt_set:
+                        lf_vals.append(0.0)
+                        continue
+                    st5 = self.tbl.stem5_by_tid.get(tid)
+                    cv = max(cnt_t.get(tid, 0), cnt_s.get(st5, 0) if st5 else 0)
+                    if st5 and st5 in p_stems:
+                        cv = max(0, cv - 3)
+                    lf_vals.append(-math.log1p(cv) if cv > 0 else 0.0)
+                lf_t = torch.tensor(lf_vals, device=self.device, dtype=torch.float32)
+                if bool(torch.any(lf_t != 0.0).item()):
+                    tangent_deltas.append((lf_t, 0.42 * max(0.5, thermo_gain), False))
+
+            if len(rc) > 12:
+                stale_t = set(rc[-320:-10])
+                stale_s = set(rs[-320:-10])
+                ep_t = torch.tensor(
+                    [
+                        -1.0
+                        if (
+                            tid not in self.tbl.exempt_set
+                            and (self.tbl.stem5_by_tid.get(tid) not in p_stems)
+                            and (tid in stale_t or self.tbl.stem5_by_tid.get(tid) in stale_s)
+                        )
+                        else 0.0
+                        for tid in cids_list
+                    ],
+                    device=self.device,
+                    dtype=torch.float32,
+                )
+                if bool(torch.any(ep_t != 0.0).item()):
+                    tangent_deltas.append((ep_t, 0.75 * max(0.6, thermo_gain), False))
+
+        if cfg.semantic_velocity and self.lm_norm is not None and (not in_quotes) and st["sent_tok_pos"] <= 6 and st["prev_sent_vec"] is not None:
+            psv = st["prev_sent_vec"]
+            u_psv = (psv - (self.q_basis @ (self.q_basis.T @ psv))) if self.q_basis is not None else psv
+            psv_n = float(torch.norm(u_psv).item())
+            if psv_n > 0.05:
+                valid_emb = cand_ids < self.lm_norm.shape[0]
+                safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
+                cos_psv = self.lm_norm[safe_cids] @ (u_psv / psv_n)
+                d_vel = -torch.where(
+                    self.tbl.ex_mask[cand_ids] | (~valid_emb),
+                    torch.zeros_like(cos_psv),
+                    torch.clamp(cos_psv - 0.42, min=0.0),
+                )
+                tangent_deltas.append((d_vel, 0.90, False))
+
+        if cfg.anti_nominalization > 0.0 and (not in_quotes):
+            p_list_nom = p_k.tolist()
+            p_max_nom = p_list_nom[0] if p_list_nom else 1.0
+            nom_t = torch.tensor(
+                [
+                    -1.0
+                    if (
+                        tid in self.tbl.nom_tids
+                        and p_list_nom[j] >= 0.0005 * p_max_nom
+                        and (self.tbl.stem5_by_tid.get(tid) not in self.prompt_stems)
+                    )
+                    else 0.0
+                    for j, tid in enumerate(cids_list)
+                ],
+                device=self.device,
+                dtype=torch.float32,
+            )
+            if bool(torch.any(nom_t != 0.0).item()):
+                tangent_deltas.append((nom_t, cfg.anti_nominalization, False))
+
+        if tangent_deltas:
+            cand_vals = riemann_compose_torch(cand_vals, tangent_deltas, kl_budget=cfg.kl_budget)
+
+        # 5. Self-Adaptive / Clause-Phase-Gated PhaVE-XTC
+        xtc_p = 0.32 * thermo_gain if (cfg.use_phave_xtc and allow_xtc_here and thermo_gain >= 0.5) else 0.0
+        if xtc_p > 0.0 and (not in_quotes) and V >= 1.35 and H >= 0.90:
+            p2 = torch.where(torch.isfinite(cand_vals), torch.exp(cand_vals - torch.logsumexp(cand_vals, dim=-1)), torch.zeros_like(cand_vals)).tolist()
+            order2 = sorted(range(len(p2)), key=lambda idx: -p2[idx])
+            above = [idx for idx in order2 if p2[idx] >= 0.14 and cids_list[idx] not in self.tbl.exempt_set]
+            if len(above) >= 2 and float(torch.rand(1, generator=self.rng).item()) < min(0.50, xtc_p):
+                dx = torch.zeros_like(cand_vals)
+                for idx in above[:-1]:
+                    dx[idx] = -6.0
+                cand_vals = cand_vals + dx
+
+        # Write modified top-k directly back into FULL UNCLIPPED vocabulary logits (preserves -inf without NaN!)
+        z_mod[cand_ids] = cand_vals
+        return (z_mod / eff_temp).to(device=scores_1d.device, dtype=scores_1d.dtype)
+
+    def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
+        if scores.shape[0] != 1:
+            raise ValueError("GrailLogitsProcessor currently supports batch_size=1; instantiate one per stream.")
+        if self._prompt_len is None:
+            self._prompt_len = int(input_ids.shape[1])
+        elif int(input_ids.shape[1]) > self._prompt_len:
+            self._ingest_last_token(int(input_ids[0, -1].item()))
+        out = scores.clone()
+        out[0] = self._transform_1d(scores[0])
+        return out
+
+
+class GrailSCLogitsProcessor:
+    """PyTorch processor for JSD-Gated Black-Box RLHF-Subtraction (`GRAIL-SC`).
+
+    Given `(z_pos, z_neg)` (and optional `z_prior`) from two frames of the same model at step t,
+    returns modified unclipped logits `z_out` inside an exact Fisher-Rao KL trust region around `z_pos`.
+
+    Call `ingest(token_id)` after each sampled token to enable stateful thermostat, dual-timescale
+    nullspace-repel, morphological stem anti-echo, semantic velocity, and em-dash cooldown.
+    """
+
+    def __init__(
+        self,
+        tokenizer: Any,
+        lm_head_weight: torch.Tensor | None = None,
+        prompt_text: str = "",
+        cfg: GrailSCConfig | None = None,
+        device: torch.device | str | None = None,
+        anchor_copy_text: str = "",
+        eos_ids: Iterable[int] | None = None,
+        vocab_size: int | None = None,
+    ):
+        self.tok = tokenizer
+        self.cfg = cfg or GrailSCConfig()
+        self.device = torch.device(device) if device is not None else (
+            lm_head_weight.device if lm_head_weight is not None else torch.device("cpu")
+        )
+        if lm_head_weight is not None:
+            w = lm_head_weight.detach().to(device=self.device, dtype=torch.float32)
+            self.lm_norm: torch.Tensor | None = w / torch.clamp(torch.norm(w, dim=-1, keepdim=True), min=1e-8)
+            self.vocab_size = int(w.shape[0])
+        else:
+            self.lm_norm = None
+            self.vocab_size = int(vocab_size) if vocab_size is not None else len(tokenizer.get_vocab())
+
+        resolved_eos = _resolve_eos_ids(tokenizer, eos_ids)
+        self.tbl = _VocabTables(tokenizer, self.vocab_size, self.device, eos_ids=resolved_eos)
+        self.q_basis = _build_q_basis_torch(
+            tokenizer, self.lm_norm, self.vocab_size, self.tbl.exempt_set, self.device, prompt_text
+        )
+        self.prompt_stems = extract_prompt_stems(prompt_text)
+        p_alphas = [c for c in prompt_text if c.isalpha()]
+        self.prompt_is_latin = (not p_alphas) or (sum(1 for c in p_alphas if ord(c) < 0x0250) / len(p_alphas) > 0.85)
+        self.idx_6 = torch.arange(6, device=self.device, dtype=torch.long)
+        self.copy_trigrams = _build_copy_trigrams_torch(tokenizer, anchor_copy_text) or None
+        self.reset()
+
+    def reset(self) -> None:
+        self._last_pos_lp: torch.Tensor | None = None
+        self.state: dict[str, Any] = {
+            "surp_win": [],
+            "prev_ends_alpha": False,
+            "prev_ends_hyphen": False,
+            "prev_alpha_hyphen": False,
+            "emdash_cool": 0,
+            "just_ended_sent": False,
+            "in_quotes": False,
+            "cur_sent_words": 0,
+            "cur_para_words": 0,
+            "sent_tok_pos": 0,
+            "clause_tok_pos": 0,
+            "sent_lens": [],
+            "last_two_ids": (),
+            "recent_content": [],
+            "recent_stems": [],
+            "ema_fast": None,
+            "ema_slow": None,
+            "cur_sent_vec_sum": None,
+            "cur_sent_vec_cnt": 0,
+            "prev_sent_vec": None,
+            "sub_clamps": 0,
+        }
+
+    def ingest(self, nxt: int) -> None:
+        """Update rolling thermostat, anti-echo, and cadence state after sampling `nxt`."""
+        surp = 2.5
+        if self._last_pos_lp is not None and 0 <= nxt < self._last_pos_lp.numel():
+            surp = float(-self._last_pos_lp[nxt].item())
+        st = self.state
+        piece = self.tok.decode([nxt])
+        st["surp_win"].append(surp)
+        if len(st["surp_win"]) > 64:
+            st["surp_win"].pop(0)
+
+        st["prev_ends_alpha"] = bool(piece and piece[-1].isalpha())
+        st["prev_ends_hyphen"] = bool(piece and piece.endswith(("-", "–", "—")))
+        st["prev_alpha_hyphen"] = bool(len(piece) >= 2 and piece[-1] == "-" and piece[-2].isalpha())
+        if ("—" in piece) or ("--" in piece):
+            st["emdash_cool"] = self.cfg.emdash_cooldown_steps
+        elif st["emdash_cool"] > 0:
+            st["emdash_cool"] -= 1
+
+        if '"' in piece or "“" in piece or "”" in piece:
+            if piece.count('"') % 2 == 1:
+                st["in_quotes"] = not st["in_quotes"]
+            elif "“" in piece and "”" not in piece:
+                st["in_quotes"] = True
+            elif "”" in piece and "“" not in piece:
+                st["in_quotes"] = False
+
+        if piece.startswith((" ", "\n")) or st["cur_sent_words"] == 0:
+            if any(ch.isalnum() for ch in piece):
+                st["cur_sent_words"] += 1
+                st["cur_para_words"] += 1
+        st["sent_tok_pos"] += 1
+        st["clause_tok_pos"] += 1
+        if "\n" in piece:
+            st["cur_para_words"] = 0
+            st["clause_tok_pos"] = 0
+        if any(ch in piece for ch in (",", ";", ":", "—")):
+            st["clause_tok_pos"] = 0
+        st["just_ended_sent"] = False
+        l2 = st["last_two_ids"]
+        st["last_two_ids"] = (int(nxt),) if not l2 else (int(l2[-1]), int(nxt))
+        if any(ch in piece for ch in (".", "!", "?")):
+            if st["cur_sent_words"] >= 2:
+                st["sent_lens"].append(st["cur_sent_words"])
+            if st["cur_sent_vec_sum"] is not None and st["cur_sent_vec_cnt"] >= 2:
+                sv = st["cur_sent_vec_sum"] / float(st["cur_sent_vec_cnt"])
+                st["prev_sent_vec"] = sv / torch.clamp(torch.norm(sv), min=1e-8)
+            st["cur_sent_vec_sum"] = None
+            st["cur_sent_vec_cnt"] = 0
+            st["cur_sent_words"] = 0
+            st["sent_tok_pos"] = 0
+            st["clause_tok_pos"] = 0
+            st["just_ended_sent"] = True
+
+        if nxt not in self.tbl.exempt_set:
+            st["recent_content"].append(nxt)
+            st5 = self.tbl.stem5_by_tid.get(int(nxt))
+            if st5:
+                st["recent_stems"].append(st5)
+            if self.lm_norm is not None and 0 <= nxt < self.lm_norm.shape[0]:
+                u_new = self.lm_norm[nxt]
+                st["cur_sent_vec_sum"] = u_new if st["cur_sent_vec_sum"] is None else (st["cur_sent_vec_sum"] + u_new)
+                st["cur_sent_vec_cnt"] += 1
+                ef, es = st["ema_fast"], st["ema_slow"]
+                ef = u_new if ef is None else (0.88 * ef + 0.12 * u_new)
+                es = u_new if es is None else (0.992 * es + 0.008 * u_new)
+                st["ema_fast"] = ef / torch.clamp(torch.norm(ef), min=1e-8)
+                st["ema_slow"] = es / torch.clamp(torch.norm(es), min=1e-8)
+
+    def step_logits(
+        self,
+        z_pos: torch.Tensor,
+        z_neg: torch.Tensor,
+        z_prior: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, float]:
+        """Compute JSD-gated RLHF-subtracted logits and return `(z_out, jsd_gate)`."""
+        cfg = self.cfg
+        st = self.state
+        zp = z_pos.to(device=self.device, dtype=torch.float32)
+        zn = z_neg.to(device=self.device, dtype=torch.float32)
+        zpr = z_prior.to(device=self.device, dtype=torch.float32) if z_prior is not None else zp
+
+        n_tok = zp.numel()
+        if n_tok > self.tbl.vocab_size:
+            self.tbl.ensure_size(int(n_tok))
+            self.vocab_size = self.tbl.vocab_size
+
+        if self.prompt_is_latin:
+            nl_m = self.tbl.non_latin_mask[:n_tok]
+            zp = torch.where(nl_m, zp - 12.0, zp)
+            zn = torch.where(nl_m, zn - 12.0, zn)
+            zpr = torch.where(nl_m, zpr - 12.0, zpr) if z_prior is not None else zp
+
+        lse_p = torch.logsumexp(zp, dim=-1)
+        lse_n = torch.logsumexp(zn, dim=-1)
+        lse_pr = torch.logsumexp(zpr, dim=-1) if z_prior is not None else lse_p
+        self._last_pos_lp = zp - lse_p
+
+        k = min(96, int(n_tok))
+        cand_raw_pos, cand_ids = torch.topk(zp, k=k, largest=True, sorted=True)
+        cand_neg = zn[cand_ids]
+        cand_prior = zpr[cand_ids] if z_prior is not None else cand_raw_pos
+
+        finite_k = torch.isfinite(cand_raw_pos)
+        lp_k = cand_raw_pos - torch.logsumexp(cand_raw_pos, dim=-1)
+        p_k = torch.where(finite_k, torch.exp(lp_k), torch.zeros_like(cand_raw_pos))
+        ws_mass = float(torch.sum(torch.where(self.tbl.ws_mask[cand_ids], p_k, torch.zeros_like(p_k))).item())
+        top1_is_ws = bool(self.tbl.ws_mask[cand_ids[0]].item())
+
+        if (not top1_is_ws) and ws_mass < 0.20:
+            st["sub_clamps"] += 1
+            top_m = torch.max(zp)
+            keep = (zp >= (top_m + math.log(0.02))) & (~self.tbl.nl_mask[:n_tok])
+            if not bool(torch.any(keep).item()):
+                keep = zp == top_m
+            out_sub = torch.where(keep, zp / 0.72, torch.tensor(float("-inf"), device=self.device))
+            return out_sub.to(device=z_pos.device, dtype=z_pos.dtype), 0.0
+
+        z_mod = zp.clone()
+        if (not cfg.allow_poetry) and (
+            st["prev_ends_hyphen"]
+            or (0 < st["cur_sent_words"] < 6 and not st["just_ended_sent"])
+            or (cfg.min_para_words > 0 and 0 < st["cur_para_words"] < cfg.min_para_words)
+        ):
+            z_mod = torch.where(self.tbl.nl_mask[:n_tok], z_mod - 10.0, z_mod)
+        if st["prev_alpha_hyphen"]:
+            z_mod = torch.where(self.tbl.lead_sp_mask[:n_tok], z_mod - 6.0, z_mod)
+        if st["prev_ends_alpha"] and ws_mass >= 0.45:
+            lp_full = z_mod - lse_p
+            spurious_glue = self.tbl.aj_mask[:n_tok] & (lp_full < math.log(0.025))
+            z_mod = torch.where(spurious_glue, z_mod - 8.0, z_mod)
+
+        # Two-Sided Goldilocks Surprisal Thermostat
+        thermo_gain = 1.0
+        eff_temp = 1.0
+        flat_escape = False
+        if len(st["surp_win"]) >= 16:
+            s_bar = sum(st["surp_win"]) / len(st["surp_win"])
+            r5_bar = sum(1 for x in st["surp_win"] if x > 5.0) / len(st["surp_win"])
+            if s_bar < 1.80 or r5_bar < 0.08:
+                flat_escape = True
+                thermo_gain = 1.50
+                deficit = min(1.0, max(0.0, (1.85 - s_bar) / 0.95))
+                eff_temp = 1.02 + cfg.flat_temp_boost * deficit
+            elif s_bar < 2.20 or r5_bar < 0.105:
+                thermo_gain = 1.35
+                eff_temp = 1.03
+            elif s_bar > 3.20 or r5_bar > 0.195:
+                thermo_gain = 0.35
+                eff_temp = 1.00
+            if cfg.hot_temp_cool > 0.0 and s_bar > 2.68:
+                excess = min(1.0, max(0.0, (s_bar - 2.68) / 0.65))
+                eff_temp = max(0.84, 1.00 - cfg.hot_temp_cool * excess)
+                thermo_gain = min(thermo_gain, max(0.25, 1.0 - 0.75 * excess))
+
+        in_quotes = st["in_quotes"]
+        if st["sent_tok_pos"] <= 1 and not in_quotes:
+            z_mod = torch.where(self.tbl.disc_mask[:n_tok], z_mod - 1.9, z_mod)
+        if st["emdash_cool"] > 0:
+            z_mod = torch.where(self.tbl.emdash_mask[:n_tok], z_mod - 1.8, z_mod)
+        if self.copy_trigrams and len(st["last_two_ids"]) == 2:
+            banned_next = self.copy_trigrams.get(st["last_two_ids"])
+            if banned_next:
+                for b_id in banned_next:
+                    if 0 <= b_id < n_tok:
+                        z_mod[b_id] = z_mod[b_id] - 12.0
+        if cfg.hypotactic_cadence and (not in_quotes) and st["cur_sent_words"] >= 5:
+            recent_lens = st["sent_lens"][-2:]
+            csw = st["cur_sent_words"]
+            if csw <= 15 and ((not recent_lens) or recent_lens[-1] <= 20):
+                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod - 0.80, z_mod)
+                z_mod = torch.where(self.tbl.cext_mask[:n_tok], z_mod + 0.30, z_mod)
+
+        cand_pos = z_mod[cand_ids]
+
+        if cfg.use_cliff_flip and (not in_quotes) and thermo_gain >= 0.6 and k >= 6:
+            p0, p1 = p_k[0], p_k[1]
+            r12 = p1 / torch.clamp(p0, min=1e-12)
+            m5 = torch.sum(p_k[:5])
+            t0_ex = self.tbl.ex_mask[cand_ids[0]]
+            p0_cap = 0.96 if flat_escape else 0.92
+            r12_min = 0.06 if flat_escape else 0.12
+            fire = (
+                (p0 > 1e-9) & (p1 > 1e-9) & (p0 <= p0_cap) & (~(t0_ex & (p0 > 0.72)))
+                & (r12 >= r12_min) & (r12 <= 0.85) & (m5 >= 0.82)
+            )
+            if bool(fire.item()):
+                beta = 0.45 if thermo_gain > 1.1 else 0.55
+                above = (p_k[:6] >= (0.10 * p0)) | (self.idx_6 < 2)
+                hmask6 = (torch.cumsum((~above).to(torch.int32), dim=0) == 0) & torch.isfinite(cand_pos[:6])
+                z6 = cand_pos[:6]
+                neg_inf = torch.tensor(float("-inf"), device=self.device)
+                z_h = torch.where(hmask6, z6, neg_inf)
+                z_hf = torch.where(hmask6, beta * z6, neg_inf)
+                sh = torch.logsumexp(z_h, dim=0) - torch.logsumexp(z_hf, dim=0)
+                z6_new = torch.where(hmask6, beta * z6 + sh, z6)
+                cand_pos = torch.cat([z6_new, cand_pos[6:]], dim=0)
+
+        tangent_deltas: list[tuple[torch.Tensor, float, bool]] = []
+        jsd_gate = 0.0
+        at_clause_pivot = (st["sent_tok_pos"] <= 5) or (st["clause_tok_pos"] <= 2)
+        phase_mult = (1.30 if at_clause_pivot else 0.82) if cfg.clause_phase_split else 1.0
+        cids_list = cand_ids.tolist()
+
+        if (not in_quotes) and cfg.alpha > 0.0:
+            lp_cand = cand_raw_pos - lse_p
+            lpr_cand = (cand_prior - lse_pr) if z_prior is not None else lp_cand
+            ln_cand = cand_neg - lse_n
+            p_abs = torch.where(finite_k, torch.exp(lp_cand), torch.zeros_like(lp_cand))
+            pr_abs = torch.where(torch.isfinite(lpr_cand), torch.exp(lpr_cand), torch.zeros_like(lpr_cand)) if z_prior is not None else p_abs
+            q_abs = torch.where(torch.isfinite(ln_cand), torch.exp(ln_cand), torch.zeros_like(ln_cand))
+            p_n = pr_abs / torch.clamp(torch.sum(pr_abs), min=1e-12)
+            q_n = q_abs / torch.clamp(torch.sum(q_abs), min=1e-12)
+            m_n = 0.5 * (p_n + q_n)
+            jsd = float((
+                0.5 * torch.sum(p_n * torch.log(torch.clamp(p_n, min=1e-12) / torch.clamp(m_n, min=1e-12)))
+                + 0.5 * torch.sum(q_n * torch.log(torch.clamp(q_n, min=1e-12) / torch.clamp(m_n, min=1e-12)))
+            ).item())
+            jsd_gate = min(1.0, max(0.0, jsd / max(cfg.jsd_tau, 1e-4)))
+            active = (
+                (p_abs >= (0.0005 * p_abs[0]))
+                & (~(self.tbl.ex_mask[cand_ids] & (p_abs > 0.75)))
+                & (~self.tbl.eos_mask[cand_ids])
+                & torch.isfinite(lpr_cand)
+                & torch.isfinite(ln_cand)
+            )
+            safe_llr = torch.where(active, lpr_cand - ln_cand, torch.zeros_like(lpr_cand))
+            d_rlhf = torch.clamp(safe_llr, -cfg.delta_clip, cfg.delta_clip)
+            eff_alpha = cfg.alpha * thermo_gain * jsd_gate * phase_mult
+            if eff_alpha > 1e-4:
+                tangent_deltas.append((d_rlhf, eff_alpha, False))
+
+        if cfg.use_nullspace_repel and (not in_quotes):
+            if self.lm_norm is not None:
+                valid_emb = cand_ids < self.lm_norm.shape[0]
+                safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
+                for ema_key, lam_base, tau_c, orth_q in (
+                    ("ema_fast", cfg.ns_fast_lam, 0.39, False),
+                    ("ema_slow", cfg.ns_slow_lam, 0.43, True),
+                ):
+                    u_cur = st[ema_key]
+                    if u_cur is not None:
+                        u_rep = (u_cur - (self.q_basis @ (self.q_basis.T @ u_cur))) if (orth_q and self.q_basis is not None) else u_cur
+                        un = float(torch.norm(u_rep).item())
+                        if un > 0.05:
+                            cos_sim = self.lm_norm[safe_cids] @ (u_rep / un)
+                            d_ns = -torch.where(
+                                self.tbl.ex_mask[cand_ids] | (~valid_emb),
+                                torch.zeros_like(cos_sim),
+                                torch.clamp(cos_sim - tau_c, min=0.0),
+                            )
+                            tangent_deltas.append((d_ns, lam_base * max(0.5, thermo_gain), False))
+
+            rc = st["recent_content"]
+            rs = st["recent_stems"]
+            p_stems = self.prompt_stems if cfg.protect_prompt_stems else set()
+            if len(rc) > 4 and cfg.local_freq_lam > 0.0:
+                cnt_t: dict[int, int] = {}
+                for tid in rc[-64:]:
+                    cnt_t[tid] = cnt_t.get(tid, 0) + 1
+                cnt_s: dict[str, int] = {}
+                for st5 in rs[-64:]:
+                    cnt_s[st5] = cnt_s.get(st5, 0) + 1
+                lf_vals = []
+                for tid in cids_list:
+                    if tid in self.tbl.exempt_set:
+                        lf_vals.append(0.0)
+                        continue
+                    st5 = self.tbl.stem5_by_tid.get(tid)
+                    cv = max(cnt_t.get(tid, 0), cnt_s.get(st5, 0) if st5 else 0)
+                    if st5 and st5 in p_stems:
+                        cv = max(0, cv - 3)
+                    lf_vals.append(-math.log1p(cv) if cv > 0 else 0.0)
+                lf_t = torch.tensor(lf_vals, device=self.device, dtype=torch.float32)
+                if bool(torch.any(lf_t != 0.0).item()):
+                    tangent_deltas.append((lf_t, cfg.local_freq_lam * max(0.5, thermo_gain), False))
+
+            if len(rc) > 12 and cfg.stale_echo_lam > 0.0:
+                stale_t = set(rc[-320:-10])
+                stale_s = set(rs[-320:-10])
+                ep_t = torch.tensor(
+                    [
+                        -1.0
+                        if (
+                            tid not in self.tbl.exempt_set
+                            and (self.tbl.stem5_by_tid.get(tid) not in p_stems)
+                            and (tid in stale_t or self.tbl.stem5_by_tid.get(tid) in stale_s)
+                        )
+                        else 0.0
+                        for tid in cids_list
+                    ],
+                    device=self.device,
+                    dtype=torch.float32,
+                )
+                if bool(torch.any(ep_t != 0.0).item()):
+                    tangent_deltas.append((ep_t, cfg.stale_echo_lam * max(0.6, thermo_gain), False))
+
+        if cfg.semantic_velocity and self.lm_norm is not None and (not in_quotes) and st["sent_tok_pos"] <= 6 and st["prev_sent_vec"] is not None:
+            psv = st["prev_sent_vec"]
+            u_psv = (psv - (self.q_basis @ (self.q_basis.T @ psv))) if self.q_basis is not None else psv
+            psv_n = float(torch.norm(u_psv).item())
+            if psv_n > 0.05:
+                valid_emb = cand_ids < self.lm_norm.shape[0]
+                safe_cids = torch.where(valid_emb, cand_ids, torch.zeros_like(cand_ids))
+                cos_psv = self.lm_norm[safe_cids] @ (u_psv / psv_n)
+                d_vel = -torch.where(
+                    self.tbl.ex_mask[cand_ids] | (~valid_emb),
+                    torch.zeros_like(cos_psv),
+                    torch.clamp(cos_psv - 0.42, min=0.0),
+                )
+                tangent_deltas.append((d_vel, 0.90, False))
+
+        if cfg.anti_nominalization > 0.0 and (not in_quotes):
+            # Use raw pre-guard probabilities (`cand_raw_pos`) so p_max never collapses if cand_ids[0] was guarded!
+            p_cand_nom = torch.where(finite_k, torch.exp(cand_raw_pos - lse_p), torch.zeros_like(cand_raw_pos)).tolist()
+            p_max_nom = p_cand_nom[0] if p_cand_nom else 1.0
+            nom_t = torch.tensor(
+                [
+                    -1.0
+                    if (
+                        tid in self.tbl.nom_tids
+                        and p_cand_nom[j] >= 0.0005 * p_max_nom
+                        and (self.tbl.stem5_by_tid.get(tid) not in self.prompt_stems)
+                    )
+                    else 0.0
+                    for j, tid in enumerate(cids_list)
+                ],
+                device=self.device,
+                dtype=torch.float32,
+            )
+            if bool(torch.any(nom_t != 0.0).item()):
+                tangent_deltas.append((nom_t, cfg.anti_nominalization, False))
+
+        cand_vals = riemann_compose_torch(cand_pos, tangent_deltas, kl_budget=cfg.kl_budget) if tangent_deltas else cand_pos
+        z_mod[cand_ids] = cand_vals
+        return (z_mod / eff_temp).to(device=z_pos.device, dtype=z_pos.dtype), jsd_gate

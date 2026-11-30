@@ -1,0 +1,174 @@
+# GRAIL (`grail-sampler` v0.5.0)
+
+**Geometric Riemannian Anti-Echo & Long-Horizon Decoding** — a drop-in, model-agnostic logit-space sampler (`0 MB` extra weights, `0` model hooks) for PyTorch/HuggingFace, Apple Silicon MLX, oMLX, vLLM, llama.cpp, and SGLang.
+
+- **[Technical Paper (`paper/grail_paper.md`)](paper/grail_paper.md)** — Fisher-Rao trust-region math, ablations, and Radon–Nikodym support-collapse limits.
+- **[Blog Post 1: The Eight Laws of Machine Tells](posts/the_laws_of_machine_tells.md)** — Written by `Artaud v3-tech-RL130` + `GRAIL`.
+- **[Blog Post 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md)** — Written by `Artaud v3-tech-RL130` + `GRAIL`.
+- **[Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md)** — Verbatim `std_minp` vs. `GRAIL` / `GRAIL-SC` outputs with 4-detector scores.
+- **[Engine Integrations (`examples/`)](examples/README.md)** — HuggingFace, MLX, oMLX, vLLM (V0 & V1), llama.cpp (Python & C++), and SGLang.
+
+![GRAIL & GRAIL-SC Pipeline](assets/tail_split_architecture.svg)
+
+---
+
+## Why Standard Samplers Flatten Prose
+
+Standard decoding (`T = 0.8, min_p = 0.05` or `top_p = 0.9`) uses a uniform cutoff at every token:
+1. **Tail truncation:** `min_p = 0.05` caps per-token surprisal at ~`4.6 nats` (`0.0%–0.5%` tokens `>5 nats` vs. `18.3%` in published prose).
+2. **Subword vs. word-boundary conflation:** Removing truncation restores the tail, but introduces spelling glitches (`algoritm`) and glued words (`Thegarageis`) on intra-word continuations.
+3. **Self-echo & morphological looping:** Autoregressive attention repeats its own content stems `2.15×` more often than published prose (`stEcho 0.25–0.50` under `min_p = 0.05`).
+4. **Chat-role support collapse (Law 5):** Entering the assistant chat role on stock RLHF models collapses `>5 nats` support from `15–20%` down to `0–3%` before token 1 is sampled.
+
+`GRAIL` solves these strictly on next-token logits (`0 MB` extra weights, `0` hooks):
+- **Word-Boundary vs. Subword-Continuation Tail Split:** Crisp spelling clamp (`min_p=0.02 @ T=0.72`) mid-word; **100% unclipped** word boundaries + inverse GPT-2 byte-BPE non-Latin & em-dash guards (`0` script leaks).
+- **Split-Scale Morphological Stem Anti-Echo (Fisher-Rao `KL <= kl_budget`):** Slow 250-tok EMA orthogonal to prompt SVD subspace `Q_prompt` (zero topic drift); fast 15-tok EMA + 64-tok 5-char stem log-frequency damper unprojected (kills local noun loops).
+- **Two-Sided Goldilocks Surprisal Thermostat:** Gently lifts flat RLHF valleys (`s_bar < 2.15`, `flat_temp_boost`) and cools overheated literary runs (`s_bar > 2.68`, `hot_temp_cool`).
+- **Prompt-Exempt Anti-Nominalization Filter:** Optional word-start Fisher-Rao filter suppressing non-prompt Latinate bloat (`-tion/-ment/-ity`, `paradigm`, `manifestation`, `furthermore`) while exempting all prompt stems.
+- **Black-Box Self-Contrastive RLHF-Subtraction (`GRAIL-SC`):** JSD-gated `clip(log P_+ - log P_-, -3, +3)` using two frames of the exact same model, with `eos` exempt.
+
+---
+
+## Installation
+
+`grail_sampler` shares a zero-dependency core (`common.py`) and lazily imports PyTorch or MLX so you only need the backend you use:
+
+```bash
+# PyTorch / HuggingFace / vLLM / llama-cpp-python / SGLang
+pip install -e ".[torch]"
+
+# Apple Silicon MLX / oMLX
+pip install -e ".[mlx]"
+```
+
+---
+
+## Quickstart
+
+### PyTorch / HuggingFace (Single-Stream `GRAIL`)
+
+```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from grail_sampler import GrailConfig, GrailLogitsProcessor
+
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-4B-Instruct-2507")
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-4B-Instruct-2507", device_map="auto")
+
+prompt = "Why B-Trees Still Beat LSM-Trees on Read-Heavy Workloads\n\n"
+inputs = tok(prompt, return_tensors="pt").to(model.device)
+
+proc = GrailLogitsProcessor(
+    tokenizer=tok,
+    lm_head_weight=model.get_output_embeddings().weight,
+    prompt_text=prompt,
+    cfg=GrailConfig.goldilocks(),
+)
+
+# Pass temperature=1.0, top_p=1.0, top_k=0 so generation_config defaults do not re-clip the tail.
+out = model.generate(
+    **inputs,
+    do_sample=True,
+    temperature=1.0,
+    top_p=1.0,
+    top_k=0,
+    logits_processor=[proc],
+    max_new_tokens=1024,
+)
+print(tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True))
+```
+
+### PyTorch Dual-Stream `GRAIL-SC` (Stateful Loop)
+
+```python
+import torch
+from grail_sampler import GrailSCConfig, GrailSCLogitsProcessor
+
+sc = GrailSCLogitsProcessor(
+    tokenizer=tok,
+    lm_head_weight=model.get_output_embeddings().weight,
+    prompt_text=user_prompt,
+    cfg=GrailSCConfig.stock_technical(),
+)
+
+z_out, jsd_gate = sc.step_logits(z_pos, z_neg)
+nxt = int(torch.distributions.Categorical(logits=z_out).sample().item())
+sc.ingest(nxt)
+```
+
+### Presets
+
+| Preset | Best For | Key Parameters |
+| :--- | :--- | :--- |
+| `GrailConfig.goldilocks()` | Universal single-stream (technical & literary) | `kl_budget=0.24`, `adaptive_cliff_xtc=True`, `clause_phase_split=True`, `semantic_velocity=True`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12` |
+| `GrailConfig.minimal_goldilocks()` | Already-expressive base or prose-tuned models | `kl_budget=0.16`, `use_cliff_xtc=False`, `flat_temp_boost=0.26`, `hot_temp_cool=0.12` |
+| `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `min_para_words=40` |
+| `GrailSCConfig.stock_technical()` | Dual-stream self-contrastive stock RLHF technical prose | `alpha=0.85`, `jsd_tau=0.05`, `kl_budget=0.38`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12`, `anti_nominalization=0.50` |
+
+---
+
+## Inference Engine Integrations
+
+See [`examples/README.md`](examples/README.md) for the full matrix. All adapters are verified by unit tests in [`tests/test_examples.py`](tests/test_examples.py):
+
+- **HuggingFace Transformers:** [`examples/huggingface_grail.py`](examples/huggingface_grail.py) (`GRAIL` & `GRAIL-SC`)
+- **Apple Silicon MLX (`mlx-lm`):** [`examples/mlx_grail_demo.py`](examples/mlx_grail_demo.py) (with `<0.5 ms` KV/DeltaNet Basin-Fork rewind)
+- **oMLX:** [`examples/omlx_integration.py`](examples/omlx_integration.py) (`OmlxGrailLogitsProcessor` + `~/.omlx/grail_models.json` + passthrough sampler)
+- **vLLM (V0 & V1):** [`examples/vllm_integration.py`](examples/vllm_integration.py) (`VllmGrailLogitsProcessor` & batch-aware `VllmV1GrailLogitsProcessor`)
+- **llama.cpp:** [`examples/llamacpp_integration.py`](examples/llamacpp_integration.py) (`LlamaCppGrailProcessor` for `llama-cpp-python` + native C++ `llama_sampler_i` plugin skeleton)
+- **SGLang:** [`examples/sglang_integration.py`](examples/sglang_integration.py) (`SglangGrailLogitProcessor`)
+
+---
+
+## Benchmarks (`0 MB` Extra Weights, `0` Model Hooks)
+
+### 1. Clean Chat-Mode Stock Validation (`v0.5.0`, Step 89, `enable_thinking=False`)
+
+![Step 89 Clean Chat-Mode 3-Encoder Sweep](assets/step89_stock_3encoder_sweep.svg)
+
+| Stock Model | Sampler | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | nom% | wLen | stEcho | NL |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Gemma-4-12B-it` | `std_minp` (`T=0.8, min_p=0.05`) | 43.0 | 97.2% | 65.6% | 98.7% | 0.0% | 5.1% | 5.08 | 0.250 | 0 |
+| `Gemma-4-12B-it` | **`GRAIL v0.5`** (single-stream) | **26.1** | **57.3%** | **32.7%** | **37.3%** | 6.7% | **3.0%** | 4.81 | **0.139** | 0 |
+| `Gemma-4-12B-it` | **`GRAIL-SC v0.5`** (dual-stream) | 14.4 | 64.0% | 33.7% | 38.0% | 6.0% | **2.5%** | 4.82 | 0.151 | 0 |
+| `Qwen3.6-35B-A3B` | `std_minp` (`T=0.8, min_p=0.05`) | 42.9 | 95.2% | 35.7% | 98.8% | 0.0% | 5.5% | 5.30 | 0.178 | 0 |
+| `Qwen3.6-35B-A3B` | **`GRAIL v0.5`** (single-stream) | **28.1** | **45.1%** | **3.4%** | **3.8%** | 9.7% | 3.4% | 5.09 | **0.115** | 0 |
+| `Qwen3.6-35B-A3B` | **`GRAIL-SC v0.5`** (dual-stream) | 15.6 | **24.3%** | **2.9%** | **3.9%** | 6.0% | **2.8%** | **4.85** | 0.128 | 0 |
+
+- Standouts (clean chat mode, zero war-story framing): `Qwen3.6` + `GRAIL-SC v0.5` on `real_tech_1` (`798w`) hit **Desklib `4.3%` / TMR0 `1.6%` / ModB0 `1.4%` / Slop `1.000`**; `real_tech_2` (`794w`) hit **`0.6%` / `1.5%` / `5.8%`**; single-stream `Gemma-4` + `GRAIL v0.5` (`26.7 tok/s`) on `real_tech_2` (`750w`) hit **`7.8%` / `1.5%` / `2.5%`**.
+- **Honest limit:** In chat-assistant mode on 2026 stock RLHF models, `GRAIL`/`GRAIL-SC` sweeps all three neural encoders while `Mesmer-9B` remains at `0.0%` due to Law 5 chat-role collapse and synthetic pretraining saturation. Stripping the chat role via `auto_document_frame` lifts stock `Qwen3.6` + `GRAIL-SC` to **`19.1%` mean / `81.7%` peak `Mesmer P(H)`**, and running `GrailConfig.goldilocks()` on prose-tuned weights (`Artaud v3` / `RL130`) clears all 4 detectors (**`54.8%–97.2%` `Mesmer P(H)`**, **`100% HUMAN` on live Pangram 4.1 at `1,098` words**).
+
+### 2. Cross-Architecture Stock LLM Benchmark (Step 65, 138 Essays, Raw Document Framing)
+
+![Cross-Architecture Stock LLM Benchmark](assets/cross_arch_benchmark.svg)
+
+| Stock Model Architecture | Sampler | n | Mesmer P(H) | Desklib AI% | TMR AI% | ModBERT AI% | >5 nats | stEcho | Slop | tok/s |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Qwen3-4B-Instruct` (Dense) | `std_minp` | 12 | 0.0% | 99.8% | 98.6% | 98.6% | 0.2% | 0.358 | 0.691 | 56.4 |
+| `Qwen3-4B-Instruct` (Dense) | **`GRAIL`** | 12 | 0.0% | **54.1%** | 98.4% | 98.7% | 11.8% | **0.183** | **0.745** | 33.4 |
+| `Qwen3-4B-Instruct` (Dense) | **`GRAIL-SC`** | 6 | **0.5%** | **35.9%** | 98.4% | 98.7% | 12.9% | 0.218 | 0.557 | 19.8 |
+| `SmolLM2-1.7B` (Llama) | `std_minp` | 12 | 0.0% | 99.9% | 98.5% | 98.9% | 0.5% | 0.497 | 0.708 | 110.8 |
+| `SmolLM2-1.7B` (Llama) | **`GRAIL`** | 12 | 3.2% | **23.2%** | **89.5%** | **83.6%** | 24.8% | **0.156** | **0.904** | 59.9 |
+| `Inkling-2-Mini` (Sparse MoE) | `std_minp` | 12 | 0.0% | 73.0% | 98.4% | 98.8% | 0.1% | 0.344 | 0.462 | 61.0 |
+| `Inkling-2-Mini` (Sparse MoE) | **`GRAIL`** | 12 | 0.1% | **22.4%** | 98.0% | 96.8% | 13.1% | **0.150** | **0.825** | 34.4 |
+| `Qwen3.6-35B-A3B` (Hybrid MoE) | `std_minp` | 6 | 0.0% | 99.5% | 98.6% | 98.8% | 0.0% | 0.303 | 0.697 | 49.5 |
+| `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL`** | 6 | 0.2% | **20.5%** | **97.9%** | 99.1% | 16.2% | **0.160** | 0.741 | 29.7 |
+| `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL-SC`** | 6 | **19.1%** | 20.8% | 98.0% | 99.0% | 18.2% | 0.186 | **0.864** | 17.9 |
+
+### 3. Leave-One-Out Ablation & Goldilocks Sweep (Steps 67 & 88)
+
+![Leave-One-Out Ablation](assets/leave_one_out_ablation.svg)
+
+![Goldilocks Thermostat Sweep](assets/goldilocks_thermostat_sweep.svg)
+
+---
+
+## Running Tests & Regenerating Charts
+
+```bash
+python -m unittest discover -s tests -v
+python scripts/generate_charts.py
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

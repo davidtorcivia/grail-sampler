@@ -1,0 +1,396 @@
+"""Unit tests for the drop-in PyTorch / HuggingFace GRAIL and GRAIL-SC processors."""
+from __future__ import annotations
+
+import math
+import unittest
+
+import torch
+
+from grail_sampler import (
+    GrailConfig,
+    GrailLogitsProcessor,
+    GrailSCConfig,
+    GrailSCLogitsProcessor,
+    auto_document_frame,
+    self_echo_score,
+    stem_echo_score,
+)
+from grail_sampler.torch_processor import riemann_compose_torch
+
+
+class _DummyTokenizer:
+    eos_token_id = 0
+
+    def __init__(self):
+        self._vocab = {
+            "<eos>": 0,
+            " the": 1,
+            " layer": 2,
+            " layers": 3,
+            " Layer": 4,
+            "ing": 5,
+            "ed": 6,
+            "—": 7,
+            "\n": 8,
+            " however": 9,
+            " rar-": 10,
+            " est": 11,
+            "est": 12,
+            "ـ": 13,              # Arabic tatweel U+0640
+            "你好": 14,            # CJK
+            " apple": 15,
+            " orchard": 16,
+            ".": 17,
+            "ĠâĢĶ": 18,           # Byte-level BPE " —"
+            "Ø¨ÙĬÙĨ": 19,         # Byte-level BPE Arabic "بين"
+            "ÙĢ": 20,             # Byte-level BPE Arabic tatweel "ـ"
+            " manifestation": 21, # Latinate nominalization / RLHF bloat (word-start)
+            " quantization": 22,  # Latinate nominalization that may appear in prompt
+            "tion": 23,           # Mid-word suffix (MUST NOT be flagged in nom_mask)
+            " paradigm": 24,      # RLHF bloat word (word-start)
+            " drops": 25,         # Plain concrete word
+        }
+        self._inv = {v: k for k, v in self._vocab.items()}
+
+    def get_vocab(self) -> dict[str, int]:
+        return dict(self._vocab)
+
+    def decode(self, ids: list[int]) -> str:
+        return "".join(self._inv.get(int(i), "") for i in ids)
+
+    def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+        out = []
+        for k, v in self._vocab.items():
+            if k.strip() and k.strip().lower() in text.lower():
+                out.append(v)
+        return out or [1]
+
+
+def test_riemann_kl_trust_region() -> None:
+    torch.manual_seed(0)
+    z = torch.randn(64)
+    huge_delta = torch.randn(64) * 50.0
+    z_new = riemann_compose_torch(z, [(huge_delta, 10.0, False)], kl_budget=0.30)
+    p = torch.softmax(z, dim=0)
+    q = torch.softmax(z_new, dim=0)
+    kl = float(torch.sum(p * (torch.log(p + 1e-12) - torch.log(q + 1e-12))).item())
+    assert kl < 0.60  # 2nd-order Fisher radius sqrt(2*0.30) bounds exact KL tightly
+
+
+def test_subword_split_and_word_boundary_unclipped() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    proc = GrailLogitsProcessor(tok, w, prompt_text="layer apple", cfg=GrailConfig())
+
+    # Mid-word distribution: top-1 is subword continuation "ing" (id=5), ws_mass < 0.20
+    scores_mid = torch.full((1, V), -12.0)
+    scores_mid[0, 5] = 4.0   # "ing"
+    scores_mid[0, 6] = -1.0  # "ed" (p/p_max < 0.02 -> should be masked to -inf)
+    scores_mid[0, 8] = 2.0   # "\n" -> should be masked mid-word
+    out_mid = proc(torch.tensor([[1, 2]]), scores_mid)
+    assert math.isinf(float(out_mid[0, 8].item())) and float(out_mid[0, 8].item()) < 0
+    assert math.isinf(float(out_mid[0, 6].item())) and float(out_mid[0, 6].item()) < 0
+    assert proc.state["sub_clamps"] == 1
+
+    # Word-boundary distribution: tail must remain finite (ZERO truncation!)
+    scores_ws = torch.full((1, V), -8.0)
+    scores_ws[0, 15] = 2.0  # " apple"
+    scores_ws[0, 16] = 1.5  # " orchard"
+    out_ws = proc(torch.tensor([[1, 2, 5]]), scores_ws)
+    assert torch.all(torch.isfinite(out_ws[0]))
+    # Literal AND byte-level BPE non-Latin tokens (13, 14, 19, 20) suppressed on Latin prompt
+    for nl_id in (13, 14, 19, 20):
+        assert float(out_ws[0, nl_id].item()) < float(scores_ws[0, nl_id].item()) - 5.0
+    # Byte-level BPE em-dash token (18 = "ĠâĢĶ") detected in emdash_mask
+    assert bool(proc.tbl.emdash_mask[18].item()) is True
+
+
+def test_morphological_stem_anti_echo_and_guards() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    proc = GrailLogitsProcessor(tok, w, prompt_text="apple orchard", cfg=GrailConfig())
+    assert proc.tbl.stem5_by_tid[2] == "layer"
+    assert proc.tbl.stem5_by_tid[3] == "layer"
+    assert proc.tbl.stem5_by_tid[4] == "layer"
+
+    # Simulate emitting " rar-" (id=10) -> leading space token " est" (id=11) penalized vs "est" (id=12)
+    proc._prompt_len = 1
+    proc._ingest_last_token(10)
+    assert proc.state["prev_alpha_hyphen"] is True
+    scores = torch.zeros((1, V))
+    scores[0, 11] = 3.0
+    scores[0, 12] = 3.0
+    out = proc._transform_1d(scores[0])
+    assert float(out[11].item()) < float(out[12].item()) - 3.0
+
+    # Em-dash cooldown penalizes byte-level BPE "ĠâĢĶ" (id=18) too
+    proc._ingest_last_token(7)
+    assert proc.state["emdash_cool"] == 60
+    scores_em = torch.zeros(V)
+    scores_em[15] = 3.0
+    scores_em[18] = 2.0
+    out_em = proc._transform_1d(scores_em)
+    assert float(out_em[18].item()) < 0.5
+
+
+def test_adaptive_cliff_xtc_phase_gating() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(use_stem_anti_echo=False, use_phave_xtc=False, adaptive_cliff_xtc=True),
+    )
+    z = torch.full((V,), -6.0)
+    z[15] = 3.0   # " apple"
+    z[16] = 1.7   # " orchard"
+    z[2] = 0.0    # " layer"
+
+    # Vibrant stream -> adaptive Cliff-Flip stays OFF -> gap z[15]-z[16] unchanged
+    proc.state["surp_win"] = [2.2] * 16 + [5.5] * 4
+    out_vib = proc._transform_1d(z)
+    assert abs(float(out_vib[15] - out_vib[16]) - 1.3) < 1e-4
+
+    # Flat RLHF stream -> adaptive Cliff-Flip ACTIVATES -> gap narrows
+    proc.state["surp_win"] = [1.5] * 20
+    out_flat = proc._transform_1d(z)
+    assert float(out_flat[15] - out_flat[16]) < 0.9
+
+
+def test_two_sided_goldilocks_thermostat() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False,
+            use_cliff_flip=False,
+            use_phave_xtc=False,
+            flat_temp_boost=0.20,
+            hot_temp_cool=0.12,
+        ),
+    )
+    z = torch.full((V,), -4.0)
+    z[15] = 4.0
+    z[16] = 2.0
+    # Neutral window (s_bar=2.45, r5_bar=16.7%) -> eff_temp == 1.0 -> gap == 2.0
+    proc.state["surp_win"] = [1.90] * 25 + [5.20] * 5
+    out_mid = proc._transform_1d(z)
+    assert abs(float(out_mid[15] - out_mid[16]) - 2.0) < 1e-4
+
+    # Flat valley (s_bar=1.00) -> eff_temp == 1.20 -> gap shrinks to 2.0 / 1.20
+    proc.state["surp_win"] = [1.00] * 30
+    out_flat = proc._transform_1d(z)
+    assert abs(float(out_flat[15] - out_flat[16]) - (2.0 / 1.20)) < 1e-3
+
+    # Hot drift (s_bar=3.33) -> eff_temp == 0.88 -> gap sharpens to 2.0 / 0.88
+    proc.state["surp_win"] = [3.33] * 30
+    out_hot = proc._transform_1d(z)
+    assert abs(float(out_hot[15] - out_hot[16]) - (2.0 / 0.88)) < 1e-3
+
+
+def test_anti_nominalization_spectral_filter_and_prompt_exemption() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    # Prompt explicitly mentions "quantization" -> " quantization" (22) MUST be exempt!
+    # " manifestation" (21) and " paradigm" (24) MUST be penalized; mid-word "tion" (23) MUST NOT be flagged.
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="Why four-bit quantization breaks attention",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False,
+            use_cliff_flip=False,
+            use_phave_xtc=False,
+            anti_nominalization=0.80,
+        ),
+    )
+    assert 21 in proc.tbl.nom_tids
+    assert 22 in proc.tbl.nom_tids
+    assert 24 in proc.tbl.nom_tids
+    assert 23 not in proc.tbl.nom_tids  # mid-word subword never marked
+    assert 25 not in proc.tbl.nom_tids  # plain word never marked
+
+    z = torch.full((V,), -6.0)
+    z[21] = 2.5  # " manifestation" (non-prompt bloat)
+    z[22] = 2.5  # " quantization" (prompt-exempt!)
+    z[24] = 2.5  # " paradigm" (non-prompt bloat)
+    z[25] = 2.5  # " drops" (plain word)
+    out = proc._transform_1d(z)
+    # Non-prompt nominalizations dropped relative to plain word AND prompt term
+    assert float(out[21].item()) < float(out[25].item()) - 0.3
+    assert float(out[24].item()) < float(out[25].item()) - 0.3
+    # Prompt term (" quantization") stays equal to plain word (" drops")!
+    assert abs(float(out[22].item()) - float(out[25].item())) < 1e-4
+
+
+def test_grail_sc_jsd_gate_eos_and_stateful_ingest() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    sc = GrailSCLogitsProcessor(
+        tok, w, prompt_text="four-bit quantization",
+        cfg=GrailSCConfig(anti_nominalization=0.70, hot_temp_cool=0.12),
+        anchor_copy_text="the apple orchard",
+    )
+
+    # Identical distributions without bloat -> JSD == 0 -> exact no-op on English tokens
+    z = torch.full((V,), -6.0)
+    z[15] = 3.0
+    z[16] = 2.0
+    z_out, gate = sc.step_logits(z, z.clone())
+    assert gate < 1e-4
+    assert abs(float(z_out[15].item()) - 3.0) < 1e-4
+
+    # Divergent distributions -> EOS (id=0) exempt; token 15 boosted over token 16
+    zp = torch.full((V,), -4.0)
+    zn = torch.full((V,), -4.0)
+    zp[0] = 2.5
+    zn[0] = -3.0
+    zp[15] = 3.0
+    zn[15] = 0.0
+    zp[16] = 0.5
+    zn[16] = 3.0
+    z_out2, gate2 = sc.step_logits(zp, zn)
+    assert gate2 > 0.5
+    assert float(z_out2[15].item() - z_out2[16].item()) > float(zp[15].item() - zp[16].item())
+
+    # Stateful ingest: anchor-copy trigram blocker after [1 (" the"), 15 (" apple")] blocks 16 (" orchard")
+    sc.ingest(1)
+    sc.ingest(15)
+    z3 = torch.full((V,), -4.0)
+    z3[16] = 3.0
+    z3[25] = 3.0
+    z_out3, _ = sc.step_logits(z3, z3.clone())
+    assert float(z_out3[16].item()) < float(z_out3[25].item()) - 8.0
+
+    # Anti-nominalization inside GrailSCLogitsProcessor respects prompt exemption
+    sc.reset()
+    z4 = torch.full((V,), -6.0)
+    z4[21] = 2.5  # " manifestation" (penalized)
+    z4[22] = 2.5  # " quantization" (prompt-exempt)
+    z4[25] = 2.5  # " drops" (plain)
+    z_out4, _ = sc.step_logits(z4, z4.clone())
+    assert float(z_out4[21].item()) < float(z_out4[25].item()) - 0.3
+    assert abs(float(z_out4[22].item()) - float(z_out4[25].item())) < 1e-4
+
+
+def test_level2_hypotactic_and_copy_blocker() -> None:
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    proc = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(
+            use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False,
+            hypotactic_cadence=True, semantic_velocity=True,
+        ),
+        anchor_copy_text="the apple orchard",
+    )
+    proc._prompt_len = 1
+    proc._ingest_last_token(1)
+    proc._ingest_last_token(15)
+    z = torch.full((V,), -4.0)
+    z[16] = 3.0  # " orchard" (3rd token of anchor trigram)
+    z[2] = 3.0   # " layer" (clean)
+    out = proc._transform_1d(z)
+    assert float(out[16].item()) < float(out[2].item()) - 10.0
+
+    proc.state["cur_sent_words"] = 7
+    proc.state["last_two_ids"] = ()
+    z2 = torch.full((V,), -4.0)
+    z2[16] = 2.0
+    z2[17] = 2.0  # "."
+    out2 = proc._transform_1d(z2)
+    assert float(out2[17].item()) < float(out2[16].item()) - 0.5
+
+
+def test_neg_inf_preservation_padded_vocab_and_anti_nom_guard() -> None:
+    tok = _DummyTokenizer()
+    tok.eos_token_id = [0, 8]  # list-typed eos_token_id (e.g. Llama 3 / Gemma 4)
+    V = len(tok.get_vocab())
+
+    # 1. -inf logits from upstream HuggingFace LogitsProcessor must NEVER turn into NaN!
+    proc = GrailLogitsProcessor(tok, lm_head_weight=None, prompt_text="apple orchard", cfg=GrailConfig.goldilocks())
+    z_pad = torch.full((V + 16,), -4.0)  # Padded lm_head larger than tokenizer vocab
+    z_pad[15] = 3.0
+    z_pad[16] = 2.0
+    z_pad[2] = float("-inf")
+    z_pad[V + 5] = float("-inf")
+    out = proc._transform_1d(z_pad)
+    assert not bool(torch.any(torch.isnan(out)).item())
+    assert math.isinf(float(out[2].item())) and float(out[2].item()) < 0
+    assert math.isinf(float(out[V + 5].item())) and float(out[V + 5].item()) < 0
+
+    # 2. GrailSCLogitsProcessor: -inf preserved AND anti_nominalization uses raw p_max even if top-1 is guarded ("\n")
+    sc = GrailSCLogitsProcessor(
+        tok, lm_head_weight=None, prompt_text="apple orchard",
+        cfg=GrailSCConfig(anti_nominalization=0.70, min_para_words=35),
+    )
+    sc.state["cur_para_words"] = 5  # triggers -10.0 guard on "\n" (id=8)
+    zp = torch.full((V + 8,), -10.0)
+    zp[8] = 6.0             # "\n" is raw top-1 (will be guarded by -10.0 in z_mod)
+    zp[15] = 1.0            # " apple"
+    zp[21] = -5.0           # " manifestation" has raw p/p_max = exp(-11) << 0.0005 -> MUST NOT be penalized!
+    zp[3] = float("-inf")
+    z_out, _ = sc.step_logits(zp, zp.clone())
+    assert not bool(torch.any(torch.isnan(z_out)).item())
+    assert math.isinf(float(z_out[3].item())) and float(z_out[3].item()) < 0
+    # Token 21 was far below 0.0005 * raw_p_max, so delta relative to -10.0 baseline should stay ~0
+    assert abs(float(z_out[21].item()) - (-5.0)) < 1e-3
+
+
+def test_presets_and_helpers() -> None:
+    g_gold = GrailConfig.goldilocks()
+    assert g_gold.flat_temp_boost == 0.20 and g_gold.hot_temp_cool == 0.12 and g_gold.adaptive_cliff_xtc is True
+    g_min = GrailConfig.minimal_goldilocks()
+    assert g_min.use_cliff_flip is False and g_min.use_phave_xtc is False
+    g_st = GrailConfig.stock_technical()
+    assert g_st.anti_nominalization > 0.0
+    sc_st = GrailSCConfig.stock_technical()
+    assert sc_st.anti_nominalization > 0.0 and sc_st.hot_temp_cool > 0.0
+
+    doc = auto_document_frame("Write an essay titled 'Airport Lounges' about solitary gates.", "Airport Lounges")
+    assert "Airport Lounges" in doc and "solitary gates" in doc
+    notes = auto_document_frame("Write a technical essay titled 'KV-Cache' about RoPE phase.", "KV-Cache", style="notes")
+    assert notes.startswith("# KV-Cache") and "Working notes:" in notes
+    assert stem_echo_score("layer layers layering layer " * 10) > 0.8
+    assert self_echo_score("short text") == 0.0
+
+
+class TestGrailTorchProcessor(unittest.TestCase):
+    def test_riemann_kl_trust_region(self) -> None:
+        test_riemann_kl_trust_region()
+
+    def test_subword_split_and_word_boundary_unclipped(self) -> None:
+        test_subword_split_and_word_boundary_unclipped()
+
+    def test_morphological_stem_anti_echo_and_guards(self) -> None:
+        test_morphological_stem_anti_echo_and_guards()
+
+    def test_adaptive_cliff_xtc_phase_gating(self) -> None:
+        test_adaptive_cliff_xtc_phase_gating()
+
+    def test_two_sided_goldilocks_thermostat(self) -> None:
+        test_two_sided_goldilocks_thermostat()
+
+    def test_anti_nominalization_spectral_filter_and_prompt_exemption(self) -> None:
+        test_anti_nominalization_spectral_filter_and_prompt_exemption()
+
+    def test_grail_sc_jsd_gate_eos_and_stateful_ingest(self) -> None:
+        test_grail_sc_jsd_gate_eos_and_stateful_ingest()
+
+    def test_level2_hypotactic_and_copy_blocker(self) -> None:
+        test_level2_hypotactic_and_copy_blocker()
+
+    def test_neg_inf_preservation_padded_vocab_and_anti_nom_guard(self) -> None:
+        test_neg_inf_preservation_padded_vocab_and_anti_nom_guard()
+
+    def test_presets_and_helpers(self) -> None:
+        test_presets_and_helpers()
+
+
+if __name__ == "__main__":
+    unittest.main()

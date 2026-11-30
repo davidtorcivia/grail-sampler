@@ -1,0 +1,190 @@
+# GRAIL & GRAIL-SC: Geometric Riemannian Anti-Echo and Self-Contrastive Decoding for Long-Horizon LLM Prose
+
+**David Torcivia**  
+*November 2026*  
+**Code:** [github.com/davidtorcivia/grail-sampler](https://github.com/davidtorcivia/grail-sampler)
+
+---
+
+## Abstract
+
+Standard autoregressive truncation samplers (`top_p`, `min_p`, temperature scaling) apply a uniform probability threshold across all decoding positions. Across five model families and four calibrated neural detectors, we show that uniform truncation induces two opposing failure modes: hard cutoffs (`min_p = 0.05`) cap per-token surprisal at $\approx 4.6$ nats—collapsing the $>5$-nat rare-token tail from $18.3\%$ in published prose to $0.0\%\text{–}0.5\%$—while removing truncation causes spelling corruption on intra-word subwords and fails to suppress $2.15\times$ excessive long-range morphological self-echo. We introduce **GRAIL** (*Geometric Riemannian Anti-Echo and Long-Horizon Decoding*) and **GRAIL-SC** (*Self-Contrastive Manifold Decoding*), a model-agnostic, zero-extra-weight (`0 MB`), zero-hook logit-space decoding framework implemented identically for PyTorch/HuggingFace and Apple Silicon MLX. GRAIL decouples intra-word subword spelling from unclipped word-boundary lexical choice, composes split-scale unembedding anti-echo, sentence-to-sentence semantic velocity, prompt-exempt Latinate anti-nominalization, and JSD-gated black-box RLHF-subtraction ($\log P_+ - \log P_-$) via Fisher-Rao Gram-Schmidt orthogonalization inside a hard second-order KL trust region, and stabilizes long-horizon entropy with a two-sided Goldilocks surprisal thermostat. Across 138 raw-document essays on four stock architectures (`Qwen3-4B`, `SmolLM2-1.7B`, `Inkling-2-Mini`, `Qwen3.6-35B-A3B`), GRAIL and GRAIL-SC cut DeBERTa-v3 (`Desklib`) AI scores by $50\text{–}79$ percentage points, reduce morphological stem echo by $30\text{–}56\%$, and lift `Mesmer-9B` human probability $24\times$ on stock `Qwen3.6-35B-A3B` ($19.1\%$ mean, $81.7\%$ peak). In clean chat mode (`enable_thinking=False`) on stock `Qwen3.6-35B-A3B`, `GRAIL-SC v0.5` drops `Desklib` from $95.2\% \to 24.3\%$, `TMR-RoBERTa` from $35.7\% \to 2.9\%$, and `ModernBERT` from $98.8\% \to 3.9\%$ (sweeping all three encoders to $4.3\% / 1.6\% / 1.4\%$ on $798$-word systems prose). Finally, we characterize the **Radon–Nikodym support-collapse boundary**: chat-role tokens and 2026 synthetic pretraining saturation can zero out human syntactic support before sampling begins, delineating the exact boundary between pure decoding geometry and weight-space intervention.
+
+---
+
+## 1. Introduction
+
+Why does long-horizon prose from modern instruction-tuned language models read as mechanically uniform even at high parameter counts? Through mechanistic probing across sparse Mixture-of-Experts (`Inkling-2-Mini`, 30B/128 experts), hybrid linear-attention MoE (`Qwen3.6-35B-A3B`, 256 experts), and dense transformers (`Gemma-4-12B-it`, `Qwen3-4B`, `SmolLM2-1.7B`), we identify four decoding-accessible statistical distortions alongside deeper representational constraints:
+
+1. **The `min_p` Truncation Barrier:** Canonical published books cross $5.0$ nats of surprisal ($-\log P(y_t \mid y_{<t}) > 5$) on $18.3\%$ of tokens (roughly once every $5.4$ tokens). Under `T = 0.8, min_p = 0.05`, the hard threshold deterministically zeroes out tokens above $\approx 4.6$ nats, reducing $>5$-nat frequency to $0.0\%\text{–}0.5\%$.
+2. **Subword vs. Word-Boundary Conflation:** Simply removing truncation (`T = 1.0, top_p = 1.0`) restores the rare-token tail but applies the same dispersion to mid-word BPE continuations as to word starts, producing spelling artifacts (`algoritm`), glued words (`Thegarageis`), and hyphen-break glitches.
+3. **Excessive Autoregressive Self-Echo:** Autoregressive attention repeats its own content words and 5-character morphological stems (`layer`, `layers`, `layering`) $2.15\times$ more often than published prose over a lagged $16\text{–}60$-word window ($+1.977$ vs. $+0.921$ nats PMI; $0.8858$ zero-training ROC-AUC).
+4. **RLHF Typicality & Nominalization Drift:** Post-trained chat models concentrate probability on Latinate nominalizations (`manifestation`, `oscillation`, `operational`, `paradigm`) and discourse signposts (`Furthermore`, `Ultimately`), while entering the assistant chat-role token collapses initial $>5$-nat support from $15\text{–}20\%$ down to $0\text{–}3\%$.
+
+`GRAIL` and `GRAIL-SC` address these four distortions purely in logit space—using only the model's next-token logits $z_t \in \mathbb{R}^{|V|}$, its tokenizer vocabulary, and (optionally) its own $L_2$-normalized unembedding matrix $W_{\text{norm}} \in \mathbb{R}^{|V| \times d}$—with **`0 MB` extra weights** and **`0` model hooks**.
+
+![GRAIL and GRAIL-SC Pipeline](../assets/tail_split_architecture.svg)
+
+---
+
+## 2. Preliminaries: Fisher-Rao Geometry on the Top-$K$ Simplex
+
+Let $z \in \mathbb{R}^K$ denote the top-$K$ plausible next-token logits ($K = 96$) with softmax distribution $p_i = \exp(z_i) / \sum_j \exp(z_j)$. Perturbing $z \mapsto z + \delta$ induces an exponential-family shift whose second-order Kullback–Leibler divergence is governed by the Fisher-Rao Riemannian inner product:
+
+$$\langle u, v \rangle_{g_p} = \operatorname{Cov}_p(u, v) = \sum_{i=1}^K p_i \bigl(u_i - \mathbb{E}_p[u]\bigr)\bigl(v_i - \mathbb{E}_p[v]\bigr)$$
+
+$$D_{\text{KL}}\bigl(p \,\|\, p_{z+\delta}\bigr) = \frac{1}{2} \|\delta\|_{g_p}^2 + O\bigl(\|\delta\|^3\bigr)$$
+
+Naive additive logit penalties sum linearly across heuristics (repetition penalty + contrastive delta + stylistic bias), causing runaway KL spikes on uncertain tokens and grammar breakage on forced tokens. Instead, given a list of raw steering signals $\{(d^{(m)}, w_m)\}_{m=1}^M$, **Riemannian Gram-Schmidt Composition** centers each vector $\tilde{d}^{(m)} = d^{(m)} - \mathbb{E}_p[d^{(m)}]$, orthogonalizes it under $g_p$ against prior basis vectors $\{b^{(1)}, \dots, b^{(r)}\}$:
+
+$$u^{(m)} = \tilde{d}^{(m)} - \sum_{j=1}^r \frac{\langle \tilde{d}^{(m)}, b^{(j)} \rangle_{g_p}}{\langle b^{(j)}, b^{(j)} \rangle_{g_p}} b^{(j)}$$
+
+forms $\Delta = \sum_m w_m u^{(m)}$, and radially projects $\Delta$ into an explicit KL trust region of budget $\kappa = \texttt{kl\_budget}$:
+
+$$z' = z + \min\!\left(1,\; \frac{\sqrt{2\kappa}}{\|\Delta\|_{g_p}}\right) \Delta$$
+
+Two properties follow immediately:
+1. **Syntactic Protection:** On a syntactically forced token ($p_0 \to 1$), $\operatorname{Var}_p(u) \to 0$, so Fisher-centered perturbations vanish naturally rather than corrupting grammar.
+2. **Exact Non-Interference:** Writing $z'$ back strictly over the top-$K$ indices (`z_mod[cand_ids] = cand_vals`) leaves the remaining $|V| - K$ tail logits completely unclipped and preserves upstream `-inf` masks without `NaN`.
+
+---
+
+## 3. Single-Stream `GRAIL`
+
+### 3.1 Word-Boundary vs. Subword-Continuation Tail Split
+For every vocabulary entry, we precompute a boolean word-start mask $\mathcal{W}$ (leading space, newline, tab, or non-alphanumeric character) and an alphabetic-join mask $\mathcal{A}$. At step $t$, let $m_{\text{ws}} = \sum_{i \in \mathcal{W}} p_i$ over top-$K$.
+
+- **Mid-word continuation** ($\text{argmax}(z) \notin \mathcal{W} \land m_{\text{ws}} < 0.20$): clamp tightly with $\texttt{min\_p} = 0.02$ at $T = 0.72$ and ban newline tokens. No anti-echo, contrastive, or temperature boosts fire inside a word.
+- **Word boundary** (all other steps): keep the full vocabulary tail **100% unclipped**. When the previous token ended with an alphabetic character and $m_{\text{ws}} \ge 0.45$, suppress low-probability alphabetic joins ($p < 0.025$) by $-8.0$ logits to prevent glued words (`Thegarageis`).
+
+**Exact Byte-Level BPE Vocabulary Decoding.** GPT-2, Qwen, Llama, and Inkling tokenizers serialize non-ASCII UTF-8 bytes as shifted Latin codepoints in `U+0100..U+0143` (e.g., `"—"` as `"âĢĶ"`, Arabic `"بين"` as `"Ø¨ÙĬÙĨ"`). Naive Unicode scans over `tok.get_vocab()` miss $100\%$ of non-Latin and em-dash tokens on these models. Decoding every vocabulary piece through the exact inverse GPT-2 byte table once at initialization ($\approx 0.4\text{ s}$) accurately masks `43,547` non-Latin and `249` em-dash tokens on `Qwen3` (`60,860` / `17` on `Inkling-2`), eliminating foreign-script leaks across all tested essays (`NL = 0`).
+
+### 3.2 Split-Scale Morphological Stem Anti-Echo
+Let $W_{\text{norm}} \in \mathbb{R}^{|V| \times d}$ be the $L_2$-normalized output embedding matrix and $Q_{\text{prompt}} \in \mathbb{R}^{d \times r}$ an orthonormal SVD basis of non-function prompt content tokens. For every non-function generated token $y_t$:
+
+- **Slow document EMA** ($\tau_{\text{slow}} \approx 125\text{–}250$ tok, decay $0.992$): projected orthogonal to the prompt subspace, $u_{\text{slow}}^{\perp} = u_{\text{slow}} - Q_{\text{prompt}} Q_{\text{prompt}}^\top u_{\text{slow}}$, preventing thematic drift away from the prompt while repelling long-range self-paraphrase.
+- **Fast local EMA** ($\tau_{\text{fast}} \approx 15$ tok, decay $0.88$) **+ 64-token 5-character morphological stem log-frequency damper** (`-log(1 + count(stem5))`) **+ stale-echo damper** (lag window $[-320, -10]$): left **unprojected** so even prompt nouns cannot loop verbatim within a single paragraph.
+- **Semantic Velocity (optional):** At sentence starts (`sent_tok_pos <= 6`), repels the previous sentence's $Q_{\text{prompt}}$-orthogonal mean embedding vector, curbing adjacent-sentence paraphrase loops.
+
+All vectors are composed inside `riemann_compose` under `kl_budget`.
+
+### 3.3 Two-Sided Goldilocks Surprisal Thermostat (`v0.5.0`)
+Tracking a rolling $64$-token window of raw base surprisals $\bar{s}_t$ and rare-token fraction $\bar{r}_{5,t} = \frac{1}{64}\sum \mathbb{1}[s > 5]$:
+
+- **Lower bound (flat RLHF valley escape):** When $\bar{s}_t < 2.15$, smoothly lifts word-boundary sampling temperature:
+  $$T_{\text{eff}} = \max\!\left(T_{\text{base}},\; 1.0 + \texttt{flat\_temp\_boost} \cdot \operatorname{clip}\!\left(\frac{2.15 - \bar{s}_t}{1.15}, 0, 1\right)\right)$$
+  Because intra-word steps remain locked at $T = 0.72$, lifting $T_{\text{eff}}$ up to $1.20$ restores flat technical valleys without spelling errors.
+- **Upper bound (surreal-drift ceiling):** When $\bar{s}_t > 2.68$ and $\texttt{hot\_temp\_cool} > 0$, softly cools:
+  $$T_{\text{eff}} = \max\!\left(0.84,\; 1.0 - \texttt{hot\_temp\_cool} \cdot \operatorname{clip}\!\left(\frac{\bar{s}_t - 2.68}{0.65}, 0, 1\right)\right)$$
+  and damps perturbation gain `thermo_gain`, locking long-horizon prose inside the human Goldilocks band without tail truncation.
+
+### 3.4 Universal Prompt-Exempt Anti-Nominalization Filter (`v0.5.0`)
+An acoustic comparison of 12 pre-2020 human technical essays ($99.5\%$ `Mesmer-9B` human at $1{,}000$ words) against stock `Gemma-4-12B-it` ($0.0\%$) revealed zero overlap in Latinate nominalization density ($1.1\%\text{–}3.1\%$ vs. $4.0\%\text{–}8.6\%$) and mean word length ($4.25\text{–}4.85$ vs. $5.06\text{–}5.63$). When `anti_nominalization > 0`, GRAIL adds a $-1.0$ Fisher-Rao tangent vector strictly on plausible ($p_{\text{raw}} \ge 5 \times 10^{-4} p_{\max}$) word-start tokens matching a curated RLHF-filler lexicon or `^[a-z]{5,}(tion|sion|ment|ity|ance|ence|ization|izing|ism|ality|ational|ological)$` ($\ge 9$ chars), **automatically exempting every 5-character stem appearing in the prompt** so domain terms (e.g., `quantization`, `compaction`) are never penalized.
+
+### 3.5 Adaptive Cliff-Flip, Clause-Phase Split & Basin-Fork
+- **Split-Support Cliff-Flip + Varentropy-Gated `PhaVE-XTC`:** Gently flattens narrow bimodal top-6 peaks while preserving head mass, and fires `PhaVE-XTC` only when varentropy $V \ge 1.35$ and entropy $H \ge 0.90$. With `adaptive_cliff_xtc=True`, both activate *only* inside flat valleys ($\bar{r}_5 < 13.5\%$ or $\bar{s} < 2.35$); with `clause_phase_split=True`, XTC fires only at sentence/clause pivots (`sent_tok_pos <= 5` or `clause_tok_pos <= 2`).
+- **On-Manifold Basin-Fork (MLX):** Samples $4$ short branches ($44\text{–}56$ tok) at Sentence 1 and rescue-only $3$-branch forks at paragraph breaks using `<0.5 ms` bit-exact KV/DeltaNet cache rewind to escape bistable Sentence-1 AI valleys.
+
+---
+
+## 4. Self-Contrastive `GRAIL-SC`
+
+When the model's own RLHF typicality attractor dominates single-stream logits, **GRAIL-SC** runs two synchronized KV streams of the **exact same weights** (`0 MB` extra parameters):
+- $P_+(y_t \mid x_+, y_{<t})$: clean author framing or role-free document header via `auto_document_frame` (bypassing Law 5 chat-role collapse).
+- $P_-(y_t \mid x_-, y_{<t})$: the model's own bare default chat stream (or `DEFAULT_NEG_RLHF_SYSTEM`) fed the **identical** generated token history $y_{<t}$.
+
+At each word boundary, GRAIL-SC computes the top-96 Jensen–Shannon divergence $D_{\text{JS}}(P_+ \| P_-)$ on raw pre-guard logits and gates the clamped log-likelihood ratio:
+
+$$g_{\text{JS}} = \min\!\left(1,\; \frac{D_{\text{JS}}(P_+ \| P_-)}{\tau_{\text{JS}}}\right), \qquad d_{\text{RLHF}} = \mathbb{1}_{\text{active}} \cdot \operatorname{clip}\!\bigl(\log P_+ - \log P_-,\; -c,\; +c\bigr)$$
+
+where $\mathbb{1}_{\text{active}}$ masks out `eos_mask`, ultra-low-probability tail noise ($p < 5 \times 10^{-4} p_{\max}$), and high-confidence function words ($p > 0.75$). Crucially, `d_RLHF` is composed inside the same Fisher-Rao KL trust region alongside split-scale anti-echo and `anti_nominalization`.
+
+---
+
+## 5. Experimental Setup
+
+We evaluate across **four calibrated open-weight detector architectures** spanning four model families—**Mesmer-9B** (Qwen3.5-9B, $1.0000$ ROC-AUC on our calibration set), **Desklib** (DeBERTa-v3-large, $0.9784$ AUC), **TMR-RoBERTa** (hard-negative-mined RoBERTa, whitespace-normalized `TMR0`, $0.9353$ AUC), and **ModernBERT** (RAID+MAGE, whitespace-normalized `ModB0`, $0.9129$ AUC)—alongside **Slop** purity (higher better, $1.000$ = zero cliché hits), morphological stem echo (`stEcho`), nominalization rate (`nom%`), antithesis count (`anti`), non-Latin leak count (`NL`), and live **Pangram 4.1** checks on long-horizon ($1{,}000+$ word) essays.
+
+---
+
+## 6. Results
+
+### 6.1 Cross-Architecture Stock LLM Benchmark (Step 65, 138 Essays)
+
+![Cross-Architecture Stock Benchmark](../assets/cross_arch_benchmark.svg)
+
+| Stock Model Architecture | Sampler | $n$ | Mesmer P(H) | Desklib AI% | TMR AI% | ModB AI% | >5n | stEcho | Slop | tok/s |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Qwen3-4B-Instruct` (Dense) | `std_minp` | 12 | 0.0% | 99.8% | 98.6% | 98.6% | 0.2% | 0.358 | 0.691 | 56.4 |
+| `Qwen3-4B-Instruct` (Dense) | `raw_t10` | 12 | 0.1% | 80.9% | 98.5% | 98.8% | 10.7% | 0.230 | 0.645 | 54.5 |
+| `Qwen3-4B-Instruct` (Dense) | **`GRAIL`** | 12 | 0.0% | **54.1%** | 98.4% | 98.7% | 11.8% | **0.183** | **0.745** | 33.4 |
+| `Qwen3-4B-Instruct` (Dense) | **`GRAIL-SC`** | 6 | **0.5%** | **35.9%** | 98.4% | 98.7% | 12.9% | 0.218 | 0.557 | 19.8 |
+| `SmolLM2-1.7B` (Llama) | `std_minp` | 12 | 0.0% | 99.9% | 98.5% | 98.9% | 0.5% | 0.497 | 0.708 | 110.8 |
+| `SmolLM2-1.7B` (Llama) | **`GRAIL`** | 12 | 3.2% | **23.2%** | **89.5%** | **83.6%** | 24.8% | **0.156** | **0.904** | 59.9 |
+| `Inkling-2-Mini` (Sparse MoE) | `std_minp` | 12 | 0.0% | 73.0% | 98.4% | 98.8% | 0.1% | 0.344 | 0.462 | 61.0 |
+| `Inkling-2-Mini` (Sparse MoE) | **`GRAIL`** | 12 | 0.1% | **22.4%** | 98.0% | 96.8% | 13.1% | **0.150** | **0.825** | 34.4 |
+| `Qwen3.6-35B-A3B` (Hybrid MoE) | `std_minp` | 6 | 0.0% | 99.5% | 98.6% | 98.8% | 0.0% | 0.303 | 0.697 | 49.5 |
+| `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL`** | 6 | 0.2% | **20.5%** | **97.9%** | 99.1% | 16.2% | **0.160** | 0.741 | 29.7 |
+| `Qwen3.6-35B-A3B` (Hybrid MoE) | **`GRAIL-SC`** | 6 | **19.1%** | 20.8% | 98.0% | 99.0% | 18.2% | 0.186 | **0.864** | 17.9 |
+
+With the Step 68 exact byte-level BPE decoder added, 100% stock `Qwen3.6-35B-A3B` + `GRAIL-SC` hit `81.7%` `Mesmer P(H)` and `11.4%` `Desklib` on technical `q_tech_3` (`NL = 0` across all 17 essays).
+
+### 6.2 Clean Chat-Mode Stock Validation (`v0.5.0`, Step 89)
+
+Testing `GRAIL v0.5` and `GRAIL-SC v0.5` inside standard `enable_thinking=False` chat mode across 2 technical + 1 literary ~750–800w prompts with zero war-story framing:
+
+![Step 89 Clean Chat-Mode 3-Encoder Sweep](../assets/step89_stock_3encoder_sweep.svg)
+
+| Stock Model | Sampler | tok/s | Desklib AI% | TMR0 AI% | ModB0 AI% | >5n | nom% | wLen | stEcho | NL |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Gemma-4-12B-it` | `std_minp` | 43.0 | 97.2% | 65.6% | 98.7% | 0.0% | 5.1% | 5.08 | 0.250 | 0 |
+| `Gemma-4-12B-it` | **`GRAIL v0.5`** | **26.1** | **57.3%** | **32.7%** | **37.3%** | 6.7% | **3.0%** | 4.81 | **0.139** | 0 |
+| `Gemma-4-12B-it` | **`GRAIL-SC v0.5`** | 14.4 | 64.0% | 33.7% | 38.0% | 6.0% | **2.5%** | 4.82 | 0.151 | 0 |
+| `Qwen3.6-35B-A3B` | `std_minp` | 42.9 | 95.2% | 35.7% | 98.8% | 0.0% | 5.5% | 5.30 | 0.178 | 0 |
+| `Qwen3.6-35B-A3B` | **`GRAIL v0.5`** | **28.1** | **45.1%** | **3.4%** | **3.8%** | 9.7% | 3.4% | 5.09 | **0.115** | 0 |
+| `Qwen3.6-35B-A3B` | **`GRAIL-SC v0.5`** | 15.6 | **24.3%** | **2.9%** | **3.9%** | 6.0% | **2.8%** | **4.85** | 0.128 | 0 |
+
+On individual $750\text{–}798$-word systems essays, `Qwen3.6` + `GRAIL-SC v0.5` swept all three neural encoders (`real_tech_1`: `4.3% / 1.6% / 1.4%`, `Slop = 1.000`; `real_tech_2`: `0.6% / 1.5% / 5.8%`), while single-stream `Gemma-4` + `GRAIL v0.5` swept 3/3 on `real_tech_2` (`7.8% / 1.5% / 2.5%` at `26.7 tok/s`).
+
+### 6.3 Leave-One-Out Ablation & Goldilocks Sweep (Steps 67 & 88)
+
+![Leave-One-Out Ablation](../assets/leave_one_out_ablation.svg)
+
+Our 56-essay leave-one-out ablation (Step 67) establishes that Subword Split ($13\times$ `Mesmer` drop when removed on `Artaud v3`), Stem Anti-Echo ($8\times$ `Mesmer` drop, $+27\text{–}41\%$ `stEcho`), and Basin-Fork ($+14.2\text{pp}$ `Desklib` on `Qwen3-4B`; $6.5\times$ `Desklib` on `Artaud v3`) are universally load-bearing. Crucially, `Cliff-Flip + PhaVE-XTC` exhibits a **phase-regime split**: removing it hurts collapsed stock RLHF (`Qwen3-4B` $+16.4\text{pp}$ `Desklib`), while gating it off on already-vibrant prose (`Artaud v3`, natural $>5\text{n} \ge 15\%$) lifts `Mesmer` $2.9\times$ ($7.9\% \to 22.8\%$) and cuts `Desklib` to $0.3\%$. This directly motivates `adaptive_cliff_xtc=True`.
+
+![Goldilocks Thermostat Sweep](../assets/goldilocks_thermostat_sweep.svg)
+
+In our 24-essay two-sided Goldilocks sweep (Step 88, `Artaud v3-tech-RL130`), `GrailConfig.goldilocks()` (`flat_temp_boost=0.20, hot_temp_cool=0.12, kl_budget=0.24, adaptive_cliff_xtc=True`) achieved `4/4 Slop = 1.000`, `4/4 anti = 0`, `Desklib = 0.7%`, `TMR0 = 1.9%`, Tech `ModB0 = 1.6%`, and peak `Mesmer = 97.2% HUMAN` (`long_lit_2`, $963\text{w}$). **Negative findings:** aggressive flat boost (`flat_temp_boost = 0.32`) and forced short-sentence period injection (`bursty_cadence`) collapsed `Mesmer` from $54.9\% \to 1.7\%\text{–}1.9\%$ via detectable local temperature/punctuation warps and were excluded from `grail_sampler`.
+
+### 6.4 Long-Horizon Verification (`1,000+` Words & Live Pangram 4.1)
+Paired with unaligned prose weights (`Artaud v3` / `v3-tech-RL130`), `GRAIL` sustains coherent $889\text{–}1{,}098$-word essays past Pangram 4.1's high-accuracy threshold:
+- `Artaud v3` + `GRAIL` (`long_lit_2`, $1{,}098\text{w}$): **4/4 local sweep** (`Mesmer 47.3% H / Desklib 0.1% / TMR 1.4% / ModB 1.6% / Slop 1.000`) and **`100% HUMAN` on live Pangram 4.1**.
+- `Artaud v3` + `GRAIL` (`long_lit_1`, $1{,}075\text{w}$): **`96% HUMAN` on live Pangram 4.1** (Step 64: `91.9%` `Mesmer HUMAN`).
+- `Artaud v3-tech-RL130` + `GRAIL` (`real_tech_1`, $889\text{w}$, Step 86): **4/4 held-out technical sweep** (`Mesmer 54.8% H / Desklib 0.5% / TMR0 3.1% / ModB0 1.7% / Slop 1.000 / anti 0`).
+
+---
+
+## 7. Limitations: The Radon–Nikodym Support-Collapse Boundary
+
+A central scientific finding of this work is what pure logit-space sampling **cannot** do alone:
+
+1. **Law 5 (Chat-Role Support Collapse):** In Step 20, even exact token-level Bayesian inversion guided directly by `Mesmer-9B` across $192$ forks in $184$ words left an untuned chat model at $0.0\%$ human because chat-role conditioning crushes human-syntax support to $\approx 0$ ($0 \times \infty = 0$). In Step 89, clean chat mode (`enable_thinking=False`) swept all three encoder detectors on stock `Qwen3.6` and `Gemma-4`, yet `Mesmer-9B` stayed at $0.0\%$ until chat-role framing was stripped (`auto_document_frame` $\to 19.1\%$ mean / $81.7\%$ peak `Mesmer`).
+2. **2026 Synthetic Pretraining Saturation (Step 85):** Evaluating a raw, zero-RLHF 2026 base model (`gemma-4-12B`) on a systems topic still spontaneously yielded *"In this blog post, we'll explore... Conclusion... FAQ Section"* ($0.0\%$ `Mesmer`, $99.6\%$ `Desklib`). Once synthetic 2023–2026 explainers saturate pretraining itself, no zero-weight reweighting of the support can synthesize absent pre-2020 prose distributions; restoring full 4/4 detector clearance on technical essays then requires weight-level restoration (`Artaud v3-tech-RL130`), which `GRAIL` amplifies cleanly.
+3. **Dual-Stream Throughput:** `GRAIL-SC` evaluates two contexts per step ($\approx 14\text{–}20$ tok/s vs. $26\text{–}60$ tok/s for single-stream `GRAIL`), though both streams can be batched as `B = 2` on GPUs with minor latency overhead.
+
+---
+
+## 8. Conclusion
+
+Separating intra-word spelling constraints from unclipped word-boundary choice, composing geometric anti-echo and spectral filters inside a Fisher-Rao KL trust region, and stabilizing long-horizon surprisal with a two-sided Goldilocks thermostat yields substantial, reproducible improvements across every tested LLM architecture at `0 MB` extra weights and `0` model hooks. All code, unified PyTorch/MLX backends, engine integration examples (`HuggingFace`, `MLX`, `oMLX`, `vLLM`, `llama.cpp`, `SGLang`), unit tests, and benchmark data are open-sourced under the MIT license.
+
+---
+
+## References
+
+- Amari, S. (2016). *Information Geometry and Its Applications*. Springer.
+- Holtzman, A., Buys, J., Du, L., Forbes, M., & Choi, Y. (2020). The Curious Case of Neural Text Degeneration. *ICLR*.
+- Li, X. L., Holtzman, A., Fried, D., Liang, P., Eisner, J., Hashimoto, T., Zettlemoyer, L., & Lewis, M. (2023). Contrastive Decoding: Open-ended Text Generation as Optimization. *ACL*.
+- Nguyen, M., Baker, A., Neo, C., Roush, A., Kirsch, A., & Shwartz-Ziv, R. (2024). Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs. *arXiv:2407.01082*.
+- O'Brien, S., & Lewis, M. (2023). Contrastive Decoding Improves Reasoning in Large Language Models. *arXiv:2309.09117*.
+- Shi, W., Han, X., Lewis, M., Tsvetkov, Y., Zettlemoyer, L., & Yih, W. (2024). Trusting Your Evidence: Hallucinate Less with Context-Aware Decoding. *NAACL*.
