@@ -278,17 +278,23 @@ def build_cross_frame_prompts(
         msgs = [{"role": "user", "content": user_prompt}]
     neg_str = ""
     if hasattr(tokenizer, "apply_chat_template"):
-        try:
-            neg_str = tokenizer.apply_chat_template(
-                msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
-            )
-        except TypeError:
+        def _try_render(m: list[dict[str, str]]) -> str:
             try:
-                neg_str = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
-            except ValueError:
-                neg_str = ""
-        except ValueError:
-            neg_str = ""
+                return tokenizer.apply_chat_template(
+                    m, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                )
+            except TypeError:
+                try:
+                    return tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=True)
+                except Exception:
+                    return ""
+            except Exception:
+                return ""
+
+        neg_str = _try_render(msgs)
+        if not neg_str and len(msgs) > 1 and msgs[0].get("role") == "system":
+            merged = [{"role": "user", "content": f"{msgs[0]['content']}\n\n{msgs[1]['content']}"}]
+            neg_str = _try_render(merged)
     if not neg_str:
         neg_str = f"User: {user_prompt}\nAssistant:\n"
     neg_ids = list(tokenizer.encode(neg_str, add_special_tokens=False))
@@ -309,17 +315,27 @@ def build_inturn_contrast_prompts(
     """
     def _render(msgs: list[dict[str, str]]) -> str:
         if hasattr(tokenizer, "apply_chat_template"):
-            try:
-                return tokenizer.apply_chat_template(
-                    msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
-                )
-            except TypeError:
+            def _try(m: list[dict[str, str]]) -> str:
                 try:
-                    return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
-                except ValueError:
-                    pass
-            except ValueError:
-                pass
+                    return tokenizer.apply_chat_template(
+                        m, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                    )
+                except TypeError:
+                    try:
+                        return tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=True)
+                    except Exception:
+                        return ""
+                except Exception:
+                    return ""
+
+            rendered = _try(msgs)
+            if rendered:
+                return rendered
+            if len(msgs) > 1 and msgs[0].get("role") == "system":
+                merged = [{"role": "user", "content": f"{msgs[0]['content']}\n\n{msgs[1]['content']}"}]
+                rendered = _try(merged)
+                if rendered:
+                    return rendered
         return f"User: {msgs[-1]['content']}\nAssistant:\n"
 
     pos_user = (

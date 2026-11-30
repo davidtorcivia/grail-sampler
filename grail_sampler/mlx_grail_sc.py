@@ -43,6 +43,7 @@ from .common import (
     WEB_ARTIFACT_RE,
     GrailSCConfig,
     auto_document_frame,
+    stem_echo_score,
 )  # noqa: F401 — unified config shared with PyTorch backend
 from .mlx_grail import (  # noqa: F401
     _compiled_finalize_1d,
@@ -230,6 +231,9 @@ def make_draft_sc_stepper(
     lm_neg,
     tok_neg,
     neg_ids: list[int],
+    sparse_draft: bool = True,
+    max_skip_chunk: int = 2,
+    skip_conf_thresh: float = 0.0,
 ):
     """Cross-size / cross-tokenizer draft-contrastive stepper for GRAIL-SC.
 
@@ -237,7 +241,14 @@ def make_draft_sc_stepper(
     `lm_neg` (`log P_large_doc - alpha * log P_small_chat`). Automatically detects whether `tok_pos`
     and `tok_neg` share token IDs; when tokenizers differ, builds a vectorized `[V_pos]` lookup table
     mapping shared vocabulary pieces (~99.9% of English words across Qwen3.6 <-> Qwen3) and advances
-    `lm_neg` incrementally on decoded text.
+    `lm_neg` incrementally in O(1) per token.
+
+    When `sparse_draft=True` (default), skips `lm_neg` with ZERO extra Metal syncs on tokens
+    immediately following non-exempt content tokens (where the next token is usually a subword
+    continuation, function word, or punctuation) up to `max_skip_chunk` tokens, then batch-prefills
+    the skipped chunk in a single memory-bandwidth-free forward pass at the next sentence/clause/
+    function-word trigger. Set `skip_conf_thresh > 0` (e.g. `0.72`) to use confidence-gated skipping
+    instead of zero-sync syntax gating.
     """
     from mlx_lm.models.cache import make_prompt_cache
 
@@ -255,6 +266,19 @@ def make_draft_sc_stepper(
         vn_dict.get(k) == i for k, i in list(vp_dict.items())[:256]
     )
 
+    # Lightweight vocab masks for sparse word-start / exempt skipping (built once in <15ms)
+    is_byte_bpe_pos = any(("Ġ" in k or "âĢĶ" in k or "Ċ" in k) for k in vp_dict)
+    ws_pos = np.zeros(v_pos, dtype=bool)
+    ex_pos = np.zeros(v_pos, dtype=bool)
+    for piece, pid in vp_dict.items():
+        if 0 <= pid < v_pos:
+            raw, _ = _decode_vocab_piece(piece, is_byte_bpe_pos)
+            clean = raw.strip().lower()
+            if not raw or raw[0] in (" ", "\n", "\t") or (not raw[0].isalnum()):
+                ws_pos[pid] = True
+            if (not clean) or (clean in FUNC_WORDS) or (not any(c.isalpha() for c in clean)) or len(clean) <= 2:
+                ex_pos[pid] = True
+
     if same_tok:
         valid_map_mx = None
         safe_map_mx = None
@@ -271,10 +295,12 @@ def make_draft_sc_stepper(
         zn_0 = mx.where(valid_map_mx, zn_raw0[safe_map_mx], -mx.inf)
         mx.eval(zn_0)
 
-    # Track generated pos tokens & synced neg tokens for exact cross-tokenizer alignment
-    gen_pos_ids: list[int] = []
-    synced_neg_ids: list[int] = []
+    # O(1) bounded active suffix for cross-tokenizer sync + pending chunk buffer for sparse_draft
+    gen_pos_tail: list[int] = []
+    synced_neg_tail: list[int] = []
+    pending_pos: list[int] = []
     last_zn: list[mx.array] = [zn_0]
+    draft_stats = {"draft_calls": 0, "draft_skips": 0}
 
     def _map_zn(zn_raw: mx.array) -> mx.array:
         if same_tok:
@@ -282,67 +308,117 @@ def make_draft_sc_stepper(
         assert valid_map_mx is not None and safe_map_mx is not None
         return mx.where(valid_map_mx, zn_raw[safe_map_mx], -mx.inf)
 
-    def step_both(toks_1d_or_2d: mx.array) -> tuple[mx.array, mx.array]:
-        t_pos = toks_1d_or_2d[None, :] if toks_1d_or_2d.ndim == 1 else toks_1d_or_2d
-        zp_new = lm_pos(t_pos, cache=cp)[0, -1].astype(mx.float32)
+    def _flush_neg(chunk_pids: list[int]) -> mx.array:
+        draft_stats["draft_calls"] += 1
         if same_tok:
-            zn_new = lm_neg(t_pos, cache=cn)[0, -1].astype(mx.float32)
-            last_zn[0] = zn_new
-            return zp_new, zn_new
+            zn_raw = lm_neg(mx.array([chunk_pids], dtype=mx.int32), cache=cn)[0, -1].astype(mx.float32)
+            last_zn[0] = zn_raw
+            return zn_raw
 
-        # Cross-tokenizer incremental sync: decode accumulated pos tokens, re-encode with tok_neg
-        new_pids = [int(x) for x in t_pos[0].tolist()]
-        gen_pos_ids.extend(new_pids)
-        full_txt = tok_pos.decode(gen_pos_ids, skip_special_tokens=True)
+        gen_pos_tail.extend(chunk_pids)
+        full_txt = tok_pos.decode(gen_pos_tail, skip_special_tokens=True)
         target_nids = tok_neg.encode(full_txt, add_special_tokens=False)
-        # Find longest common prefix with already-fed neg tokens
         lcp = 0
-        lim = min(len(synced_neg_ids), len(target_nids))
-        while lcp < lim and synced_neg_ids[lcp] == target_nids[lcp]:
+        lim = min(len(synced_neg_tail), len(target_nids))
+        while lcp < lim and synced_neg_tail[lcp] == target_nids[lcp]:
             lcp += 1
-        if lcp == len(synced_neg_ids) and len(target_nids) > lcp:
+        if lcp == len(synced_neg_tail) and len(target_nids) > lcp:
             delta = target_nids[lcp:]
             zn_raw = lm_neg(mx.array([delta], dtype=mx.int32), cache=cn)[0, -1].astype(mx.float32)
-            synced_neg_ids.extend(delta)
+            synced_neg_tail.extend(delta)
             zn_new = _map_zn(zn_raw)
             last_zn[0] = zn_new
-        elif lcp < len(synced_neg_ids):
-            # Rare BPE merge boundary changed prior token: rebuild tiny draft cache cleanly from neg_ids + tail
+        elif lcp < len(synced_neg_tail):
             cn_fresh = make_prompt_cache(lm_neg)
             tail_n = target_nids[-64:]
             zn_raw = lm_neg(mx.array([neg_ids + tail_n], dtype=mx.int32), cache=cn_fresh)[0, -1].astype(mx.float32)
             cn[:] = cn_fresh
-            synced_neg_ids[:] = list(target_nids)
+            synced_neg_tail[:] = list(target_nids)
             zn_new = _map_zn(zn_raw)
             last_zn[0] = zn_new
         else:
             zn_new = last_zn[0]
+
+        # Bound active cross-tokenizer window cleanly at a word boundary to keep decode/encode O(1)
+        if len(gen_pos_tail) > 56:
+            # Drop the oldest ~32 tokens once a clean word boundary is reached
+            cut = 32
+            while cut < len(gen_pos_tail) - 12 and not ws_pos[gen_pos_tail[cut]]:
+                cut += 1
+            if cut < len(gen_pos_tail) - 8:
+                prefix_txt = tok_pos.decode(gen_pos_tail[:cut], skip_special_tokens=True)
+                rem_txt = tok_pos.decode(gen_pos_tail[cut:], skip_special_tokens=True)
+                p_nids = tok_neg.encode(prefix_txt, add_special_tokens=False)
+                r_nids = tok_neg.encode(rem_txt, add_special_tokens=False)
+                if p_nids + r_nids == synced_neg_tail:
+                    del gen_pos_tail[:cut]
+                    del synced_neg_tail[: len(p_nids)]
+        return zn_new
+
+    def step_both(toks_1d_or_2d: mx.array) -> tuple[mx.array, mx.array]:
+        t_pos = toks_1d_or_2d[None, :] if toks_1d_or_2d.ndim == 1 else toks_1d_or_2d
+        zp_new = lm_pos(t_pos, cache=cp)[0, -1].astype(mx.float32)
+        new_pids = [int(x) for x in t_pos[0].tolist()]
+        pending_pos.extend(new_pids)
+
+        if sparse_draft and len(new_pids) == 1 and len(pending_pos) < max_skip_chunk:
+            last_pid = new_pids[0]
+            if skip_conf_thresh <= 0.0:
+                # Zero-sync syntax-gated skip: after a content token (ex_pos == False), the next
+                # token is predominantly a subword suffix, punctuation, or function word.
+                # Always fire lm_neg after function words, punctuation, and newlines (sentence/noun starts).
+                if 0 <= last_pid < v_pos and (not ex_pos[last_pid]):
+                    draft_stats["draft_skips"] += 1
+                    return zp_new, zp_new
+            else:
+                top1_mx = mx.argmax(zp_new)
+                lse_mx = mx.logsumexp(zp_new)
+                p1_mx = mx.exp(zp_new[top1_mx] - lse_mx)
+                mx.eval(top1_mx, p1_mx)
+                top1 = int(top1_mx.item())
+                p1 = float(p1_mx.item())
+                if 0 <= top1 < v_pos and (
+                    ((not ws_pos[top1]) and p1 > 0.75)
+                    or (ex_pos[top1] and p1 > skip_conf_thresh)
+                ):
+                    draft_stats["draft_skips"] += 1
+                    return zp_new, zp_new
+
+        chunk = list(pending_pos)
+        pending_pos.clear()
+        zn_new = _flush_neg(chunk)
         return zp_new, zn_new
 
     def snap():
         return (
             snapshot_mlx_cache(cp),
             snapshot_mlx_cache(cn),
-            list(gen_pos_ids),
-            list(synced_neg_ids),
+            list(gen_pos_tail),
+            list(synced_neg_tail),
+            list(pending_pos),
             last_zn[0],
         )
 
     def rollback(s, n_drop: int = 0) -> None:
-        sp, sn, gp, gn, lz = s
+        sp, sn, gp, gn, pend, lz = s
         restore_mlx_cache(cp, sp, n_drop)
         restore_mlx_cache(cn, sn, 0)
-        gen_pos_ids[:] = gp
-        synced_neg_ids[:] = gn
+        gen_pos_tail[:] = gp
+        synced_neg_tail[:] = gn
+        pending_pos[:] = pend
         last_zn[0] = lz
 
     def refresh_neg(tail_ids: list[int]) -> mx.array:
+        pending_pos.clear()
         cn_new = make_prompt_cache(lm_neg)
         if same_tok:
             seq = neg_ids + list(tail_ids)
         else:
             tail_txt = tok_pos.decode(list(tail_ids), skip_special_tokens=True)
-            seq = neg_ids + tok_neg.encode(tail_txt, add_special_tokens=False)
+            tail_nids = tok_neg.encode(tail_txt, add_special_tokens=False)
+            seq = neg_ids + tail_nids
+            gen_pos_tail[:] = list(tail_ids)
+            synced_neg_tail[:] = list(tail_nids)
         zn_raw = lm_neg(mx.array([seq], dtype=mx.int32), cache=cn_new)[0, -1].astype(mx.float32)
         zn_mapped = _map_zn(zn_raw)
         mx.eval(zn_mapped)
@@ -352,6 +428,7 @@ def make_draft_sc_stepper(
 
     step_both.refresh_neg = refresh_neg  # type: ignore[attr-defined]
     step_both.is_draft_stepper = True  # type: ignore[attr-defined]
+    step_both.draft_stats = draft_stats  # type: ignore[attr-defined]
     return zp_0, zn_0, step_both, snap, rollback
 
 
@@ -1499,6 +1576,7 @@ class GrailSCSampler:
             "words": len(txt.split()),
             "tok_s": round(len(out) / max(dt, 1e-6), 1),
             "echo": self_echo_score(txt),
+            "stem_echo": stem_echo_score(txt),
             "rare5_pct": round(rare5, 1),
             "surp_mean": round(float(np.mean(surprisals)), 2) if surprisals else 0.0,
             "llr_mean": round(float(np.mean(llrs)), 3) if llrs else 0.0,

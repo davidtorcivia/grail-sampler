@@ -944,6 +944,122 @@ class GrailSampler:
         surps = [float(lse_l[bi] - zn_l[bi]) for bi in range(B)]
         return nxts, surps
 
+    def reset_turn_state(self, state: dict[str, Any]) -> None:
+        """Reset per-turn sentence/quote/antithesis state while preserving cross-turn anti-echo memory."""
+        state["prev_ends_alpha"] = False
+        state["prev_ends_hyphen"] = False
+        state["prev_alpha_hyphen"] = False
+        state["in_quotes"] = False
+        state["cur_sent_words"] = 0
+        state["cur_para_words"] = 0
+        state["sent_tok_pos"] = 0
+        state["clause_tok_pos"] = 0
+        state["cur_sent_vec_sum"] = None
+        state["cur_sent_vec_cnt"] = 0
+        state["last_two_ids"] = ()
+        state["neg_sent_age"] = -1
+        state["prev_was_neg"] = False
+        state["just_semi_pivot"] = False
+        state["just_comma_pivot"] = False
+
+    def verify_draft_batch(
+        self,
+        target_logits_seq: mx.array,
+        draft_ids: list[int],
+        state: dict[str, Any],
+        q_basis: mx.array | None,
+        cfg: GrailConfig,
+        rng: np.random.Generator,
+        draft_probs_seq: mx.array | None = None,
+        prompt_is_latin: bool = True,
+        allow_thermostat: bool = True,
+        prompt_stem_mask: mx.array | None = None,
+        copy_trigrams: dict[tuple[int, int], set[int]] | None = None,
+    ) -> tuple[list[int], int, int]:
+        """Exact speculative / MTP verification against GRAIL's stateful target distribution on MLX.
+
+        Given `target_logits_seq [K + 1, V]` from a single parallel target verification pass and `K`
+        speculative `draft_ids` (plus optional `draft_probs_seq [K, V]` from the drafter), performs
+        exact Leviathan-et-al. rejection sampling sequentially through GRAIL's logit transform,
+        committing accepted tokens and sampling the corrected bonus token on first rejection (or at
+        position `K` if all `K` draft tokens are accepted).
+
+        Returns `(accepted_draft_ids, next_token_id, n_accepted)`.
+        """
+        k_steps = len(draft_ids)
+        assert target_logits_seq.ndim == 2 and int(target_logits_seq.shape[0]) >= k_steps + 1
+        accepted: list[int] = []
+
+        def _grail_logits_1d(z_raw: mx.array) -> tuple[mx.array, mx.array, mx.array]:
+            z_m = mx.where(self.ban_mask, -mx.inf, z_raw) if self.ban_mask is not None else z_raw
+            if prompt_is_latin:
+                z_m = mx.where(self.non_latin_mask, z_m - 12.0, z_m)
+            if copy_trigrams and len(state["last_two_ids"]) == 2:
+                banned = copy_trigrams.get(state["last_two_ids"])
+                if banned:
+                    b_ids = [t for t in banned if 0 <= t < self.vocab_size and t not in self.exempt_set]
+                    if b_ids:
+                        z_m = z_m.at[mx.array(b_ids, dtype=mx.int32)].add(-14.0)
+            lse_raw = mx.logsumexp(z_raw)
+            _, c_ids, c_vals, p_k, H_m, V_m, ws_m, t1_m = _compiled_prestep_1d(z_m, self.ws_mask)
+            z_out, is_sub_m = self._build_word_boundary_logits(
+                z_m, lse_raw, c_ids, c_vals, p_k, H_m, V_m, ws_m, t1_m,
+                state, q_basis, cfg, rng, allow_thermostat=allow_thermostat, prompt_stem_mask=prompt_stem_mask,
+            )
+            return z_out, lse_raw, is_sub_m
+
+        for i in range(k_steps):
+            z_raw = target_logits_seq[i]
+            z_grail, lse_b, is_sub_m = _grail_logits_1d(z_raw)
+            p_grail = mx.softmax(z_grail, axis=-1)
+            tid = int(draft_ids[i])
+            p_t_mx = p_grail[tid]
+            surp_mx = lse_b - z_raw[tid]
+            if draft_probs_seq is not None:
+                q_dist = draft_probs_seq[i]
+                q_t_mx = q_dist[tid]
+                mx.eval(p_t_mx, q_t_mx, surp_mx, is_sub_m)
+                p_t = float(p_t_mx.item())
+                q_t = max(float(q_t_mx.item()), 1e-12)
+                accept_prob = min(1.0, p_t / q_t)
+            else:
+                q_dist = None
+                mx.eval(p_t_mx, surp_mx, is_sub_m)
+                p_t = float(p_t_mx.item())
+                accept_prob = min(1.0, p_t)
+            if bool(is_sub_m.item()):
+                state["sub_clamps"] += 1
+
+            if float(rng.random()) < accept_prob:
+                accepted.append(tid)
+                self._update_state(state, tid, float(surp_mx.item()), cfg.colon_semi_cooldown_steps)
+            else:
+                if q_dist is not None:
+                    res_p = mx.maximum(p_grail - q_dist, 0.0)
+                    rsum = mx.sum(res_p)
+                    res_p = mx.where(rsum > 1e-12, res_p / mx.maximum(rsum, 1e-12), p_grail)
+                else:
+                    res_p = mx.where(mx.arange(int(p_grail.shape[0])) == tid, 0.0, p_grail)
+                    rsum = mx.sum(res_p)
+                    res_p = mx.where(rsum > 1e-12, res_p / mx.maximum(rsum, 1e-12), p_grail)
+                bonus_mx = mx.random.categorical(mx.log(mx.maximum(res_p, 1e-30)))
+                bsurp_mx = lse_b - z_raw[bonus_mx]
+                mx.eval(bonus_mx, bsurp_mx)
+                bonus = int(bonus_mx.item())
+                self._update_state(state, bonus, float(bsurp_mx.item()), cfg.colon_semi_cooldown_steps)
+                return accepted, bonus, len(accepted)
+
+        z_last_raw = target_logits_seq[k_steps]
+        z_last, lse_last, is_sub_last = _grail_logits_1d(z_last_raw)
+        bonus_mx = mx.random.categorical(z_last)
+        bsurp_mx = lse_last - z_last_raw[bonus_mx]
+        mx.eval(bonus_mx, bsurp_mx, is_sub_last)
+        if bool(is_sub_last.item()):
+            state["sub_clamps"] += 1
+        bonus = int(bonus_mx.item())
+        self._update_state(state, bonus, float(bsurp_mx.item()), cfg.colon_semi_cooldown_steps)
+        return accepted, bonus, len(accepted)
+
     def _update_state(self, state: dict[str, Any], nxt: int, surp: float, colon_semi_cd: int = 0) -> str:
         piece = self.piece_by_tid[nxt] if 0 <= nxt < self.vocab_size else self.tok.decode([nxt])
         state["surp_win"].append(surp)

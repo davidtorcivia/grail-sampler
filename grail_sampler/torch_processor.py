@@ -143,11 +143,9 @@ def riemann_compose_torch(
     p = torch.where(finite, torch.exp(lp), zeros)
     p = p / torch.clamp(torch.sum(p), min=1e-12)
 
-    # Stack all M active tangent deltas into ONE [M, K] tensor and center in one matvec
     D = torch.stack([torch.where(finite, d, zeros) for d, _, _ in active_deltas], dim=0)
     D_c = D - (D @ p)[:, None]
 
-    # Orthogonalize any orth_to_z rows against z_cent in one vectorized op
     if any(orth for _, _, orth in active_deltas):
         z_safe = torch.where(finite, z_base, zeros)
         z_cent = _fisher_center(p, z_safe)
@@ -158,7 +156,6 @@ def riemann_compose_torch(
         proj_z = omask * (cov_z / torch.clamp(z_var, min=1e-6))[:, None] * z_cent[None, :]
         D_c = torch.where(z_var_ok, D_c - proj_z, D_c)
 
-    # Single [M, M] Fisher Gram matrix (M <= 8); solve tiny M x M MGS in Python/float64 (zero tiny GPU dispatches!)
     G = (D_c * p[None, :]) @ D_c.T
     M = int(G.shape[0])
     G_l = G.detach().cpu().tolist()
@@ -171,7 +168,6 @@ def riemann_compose_torch(
             bv = bvars_l[j]
             if bv > 1e-10:
                 cj = C_l[j]
-                # <ci, cj>_G = sum_{a,b} ci[a] * G[a][b] * cj[b]
                 proj = 0.0
                 for a in range(M):
                     ca = ci[a]
@@ -357,6 +353,7 @@ class _VocabTables:
         self.has_control_ban = bool(torch.any(control_mask).item())
         self.stem5_id = stem5_id.to(device)
         self.opener_cls = opener_cls.to(device)
+        self.opener_cls_cpu = opener_cls.tolist()
         self.n_stems = len(stem5_to_idx) + 1
         self.stem5_to_idx = stem5_to_idx
         self.piece_by_tid = piece_by_tid
@@ -380,6 +377,7 @@ class _VocabTables:
         pad_i = torch.zeros(pad_len, dtype=torch.long, device=dev)
         self.stem5_id = torch.cat([self.stem5_id, pad_i], dim=0)
         self.opener_cls = torch.cat([self.opener_cls, pad_i], dim=0)
+        self.opener_cls_cpu.extend([0] * pad_len)
         self.piece_by_tid.extend([""] * pad_len)
         self.vocab_size = n
 
@@ -445,26 +443,26 @@ def _update_antithesis_state(st: dict[str, Any], piece: str) -> None:
         st["just_comma_pivot"] = piece.rstrip().endswith(",")
 
 
-def _apply_antithesis_guard_torch(
-    z_mod: torch.Tensor,
+def _apply_antithesis_guard_cand_torch(
+    cand_vals: torch.Tensor,
+    cand_ids: torch.Tensor,
     st: dict[str, Any],
     tbl: _VocabTables,
     strength: float,
-    n_tok: int,
 ) -> torch.Tensor:
-    """Apply deterministic pre-Riemann syntax guard against RLHF 'not X; it is Y' / 'not X, but Y' pivots."""
+    """Apply deterministic pre-Riemann syntax guard strictly on top-k candidate logits (O(k) vs O(V))."""
     if strength <= 0.0:
-        return z_mod
+        return cand_vals
     neg_age = st["neg_sent_age"]
     if st["prev_was_neg"]:
-        z_mod = torch.where(tbl.anti_hedge_mask[:n_tok], z_mod - 2.0 * strength, z_mod)
+        cand_vals = torch.where(tbl.anti_hedge_mask[cand_ids], cand_vals - 2.0 * strength, cand_vals)
     if 1 <= neg_age <= 22 and st["just_semi_pivot"]:
-        z_mod = torch.where(tbl.anti_semi_mask[:n_tok], z_mod - 2.6 * strength, z_mod)
+        cand_vals = torch.where(tbl.anti_semi_mask[cand_ids], cand_vals - 2.6 * strength, cand_vals)
     elif 1 <= neg_age <= 18 and st["just_comma_pivot"]:
-        z_mod = torch.where(tbl.anti_comma_mask[:n_tok], z_mod - 2.2 * strength, z_mod)
+        cand_vals = torch.where(tbl.anti_comma_mask[cand_ids], cand_vals - 2.2 * strength, cand_vals)
     elif 1 <= neg_age <= 14:
-        z_mod = torch.where(tbl.semi_punct_mask[:n_tok], z_mod - 1.1 * strength, z_mod)
-    return z_mod
+        cand_vals = torch.where(tbl.semi_punct_mask[cand_ids], cand_vals - 1.1 * strength, cand_vals)
+    return cand_vals
 
 
 def _build_prompt_stem_mask(tbl: _VocabTables, prompt_stems: set[str], device: torch.device) -> torch.Tensor:
@@ -636,8 +634,10 @@ class GrailLogitsProcessor:
 
     def _ingest_last_token(self, nxt: int) -> None:
         surp = 2.5
-        if self._last_base_lp is not None and 0 <= nxt < self._last_base_lp.numel():
-            surp = float(-self._last_base_lp[nxt].item())
+        if self._last_base_lp is not None:
+            z_prev, lse_prev = self._last_base_lp
+            if 0 <= nxt < z_prev.numel():
+                surp = float((lse_prev - z_prev[nxt]).item())
         st = self.state
         piece = self.tbl.piece_by_tid[nxt] if 0 <= nxt < len(self.tbl.piece_by_tid) else self.tok.decode([nxt])
         st["surp_win"].append(surp)
@@ -645,7 +645,7 @@ class GrailLogitsProcessor:
             st["surp_win"].pop(0)
 
         if st["sent_tok_pos"] == 0 and (not st["in_quotes"]) and 0 <= nxt < self.tbl.vocab_size:
-            oc = int(self.tbl.opener_cls[nxt].item())
+            oc = self.tbl.opener_cls_cpu[nxt]
             if oc > 0:
                 ro = st["recent_openers"]
                 ro.append(oc)
@@ -721,7 +721,7 @@ class GrailLogitsProcessor:
             self._static_bias = self._make_static_bias()
         self.prompt_stem_mask = _ensure_counter_size(st, self.prompt_stem_mask, int(z.numel()), self.device)
         lse_base = torch.logsumexp(z, dim=-1)
-        self._last_base_lp = z - lse_base
+        self._last_base_lp = (z, lse_base)
 
         # Single fused static bias pass (replaces z.clone() + control_mask + non_latin_mask passes)
         z_mod = z + self._static_bias[: z.numel()]
@@ -734,7 +734,6 @@ class GrailLogitsProcessor:
 
         k = min(96, int(z_mod.numel()))
         cand_vals, cand_ids, finite_k, p_k, stats_4 = self._prestep_fn(z_mod, self.tbl.ws_mask, k)
-        # Single device->host sync for all four summary scalars
         H, V, ws_mass, top1_ws_f = stats_4.tolist()
         top1_is_ws = top1_ws_f > 0.5
 
@@ -747,21 +746,21 @@ class GrailLogitsProcessor:
             out_sub = torch.where(keep, z_mod / cfg.subword_temp, self._neg_inf)
             return out_sub.to(device=scores_1d.device, dtype=scores_1d.dtype)
 
-        n_tok = z_mod.numel()
+        # Top-K-First Dynamic Masking: apply all dynamic penalties on the tiny [96] candidate slice (O(k) vs 8x O(V)!)
         if (not cfg.allow_poetry) and (
             st["prev_ends_hyphen"] or (cfg.min_para_words > 0 and 0 < st["cur_para_words"] < cfg.min_para_words)
         ):
-            z_mod = torch.where(self.tbl.nl_mask[:n_tok], z_mod - 10.0, z_mod)
+            cand_vals = torch.where(self.tbl.nl_mask[cand_ids], cand_vals - 10.0, cand_vals)
         if st["prev_alpha_hyphen"]:
-            z_mod = torch.where(self.tbl.lead_sp_mask[:n_tok], z_mod - 6.0, z_mod)
+            cand_vals = torch.where(self.tbl.lead_sp_mask[cand_ids], cand_vals - 6.0, cand_vals)
         if cfg.use_emdash_cooldown and st["emdash_cool"] > 0:
-            z_mod = torch.where(self.tbl.emdash_mask[:n_tok], z_mod - 1.8, z_mod)
+            cand_vals = torch.where(self.tbl.emdash_mask[cand_ids], cand_vals - 1.8, cand_vals)
         if cfg.colon_semi_cooldown_steps > 0 and st["colon_semi_cool"] > 0 and not st["in_quotes"]:
-            z_mod = torch.where(self.tbl.colon_semi_mask[:n_tok], z_mod - 1.5, z_mod)
+            cand_vals = torch.where(self.tbl.colon_semi_mask[cand_ids], cand_vals - 1.5, cand_vals)
         if cfg.use_subword_split and st["prev_ends_alpha"] and ws_mass >= 0.45:
-            lp_full = z_mod - lse_base
-            spurious_glue = self.tbl.aj_mask[:n_tok] & (lp_full < math.log(0.025))
-            z_mod = torch.where(spurious_glue, z_mod - 8.0, z_mod)
+            lp_cand_glue = cand_vals - lse_base
+            spurious_glue = self.tbl.aj_mask[cand_ids] & (lp_cand_glue < math.log(0.025))
+            cand_vals = torch.where(spurious_glue, cand_vals - 8.0, cand_vals)
 
         # 2. Homeostatic 64-Token Thermostat + Two-Sided Goldilocks Band
         thermo_gain = 1.0
@@ -804,23 +803,21 @@ class GrailLogitsProcessor:
 
         in_quotes = st["in_quotes"]
         if st["sent_tok_pos"] <= 1 and not in_quotes:
-            z_mod = torch.where(self.tbl.disc_mask[:n_tok], z_mod - 1.9, z_mod)
+            cand_vals = torch.where(self.tbl.disc_mask[cand_ids], cand_vals - 1.9, cand_vals)
         if cfg.anti_antithesis > 0.0 and not in_quotes:
-            z_mod = _apply_antithesis_guard_torch(z_mod, st, self.tbl, cfg.anti_antithesis, n_tok)
+            cand_vals = _apply_antithesis_guard_cand_torch(cand_vals, cand_ids, st, self.tbl, cfg.anti_antithesis)
 
         if cfg.use_cadence and (not in_quotes) and st["cur_sent_words"] >= 5:
             recent_lens = st["sent_lens"][-2:]
             csw = st["cur_sent_words"]
             if cfg.hypotactic_cadence and csw <= 15 and ((not recent_lens) or recent_lens[-1] <= 20):
-                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod - 0.80, z_mod)
-                z_mod = torch.where(self.tbl.cext_mask[:n_tok], z_mod + 0.30, z_mod)
+                cand_vals = torch.where(self.tbl.send_mask[cand_ids], cand_vals - 0.80, cand_vals)
+                cand_vals = torch.where(self.tbl.cext_mask[cand_ids], cand_vals + 0.30, cand_vals)
             elif len(recent_lens) == 2 and all(l >= 22 for l in recent_lens) and 8 <= csw <= 15:
-                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod + 0.55, z_mod)
+                cand_vals = torch.where(self.tbl.send_mask[cand_ids], cand_vals + 0.55, cand_vals)
             elif len(recent_lens) == 2 and all(l <= 13 for l in recent_lens) and csw <= 14:
-                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod - 0.50, z_mod)
-                z_mod = torch.where(self.tbl.cext_mask[:n_tok], z_mod + 0.25, z_mod)
-
-        cand_vals = z_mod[cand_ids]
+                cand_vals = torch.where(self.tbl.send_mask[cand_ids], cand_vals - 0.50, cand_vals)
+                cand_vals = torch.where(self.tbl.cext_mask[cand_ids], cand_vals + 0.25, cand_vals)
 
         # 3. Self-Adaptive Split-Support Cliff-Flip on top-6 head (branchless on GPU)
         if cfg.use_cliff_flip and allow_cf_xtc and (not in_quotes) and thermo_gain >= 0.5 and k >= 6:
@@ -945,6 +942,93 @@ class GrailLogitsProcessor:
         out_f = self._finalize_fn(z_mod, cand_ids, cand_vals, cfg.tail_floor_nats, eff_temp, self._neg_inf)
         return out_f.to(device=scores_1d.device, dtype=scores_1d.dtype)
 
+    def reset_turn(self, new_prompt_text: str | None = None) -> None:
+        """Reset per-turn sentence/quote/antithesis state while preserving long-horizon anti-echo across chat turns."""
+        self._prompt_len = None
+        self._last_base_lp = None
+        st = self.state
+        st["prev_ends_alpha"] = False
+        st["prev_ends_hyphen"] = False
+        st["prev_alpha_hyphen"] = False
+        st["in_quotes"] = False
+        st["cur_sent_words"] = 0
+        st["cur_para_words"] = 0
+        st["sent_tok_pos"] = 0
+        st["clause_tok_pos"] = 0
+        st["cur_sent_vec_sum"] = None
+        st["cur_sent_vec_cnt"] = 0
+        st["last_two_ids"] = ()
+        st["neg_sent_age"] = -1
+        st["prev_was_neg"] = False
+        st["just_semi_pivot"] = False
+        st["just_comma_pivot"] = False
+        if new_prompt_text:
+            self.q_basis = _build_q_basis_torch(
+                self.tok, self.lm_norm, self.vocab_size, self.tbl.exempt_set, self.device, new_prompt_text
+            )
+            self.prompt_stems = extract_prompt_stems(new_prompt_text)
+            self.prompt_stem_mask = _build_prompt_stem_mask(self.tbl, self.prompt_stems, self.device)
+
+    def verify_draft_batch(
+        self,
+        target_logits_seq: torch.Tensor,
+        draft_ids: list[int] | torch.Tensor,
+        draft_probs_seq: torch.Tensor | None = None,
+    ) -> tuple[list[int], int, int]:
+        """Exact speculative / MTP verification against GRAIL's stateful target distribution.
+
+        Given `target_logits_seq [K + 1, V]` from one parallel target forward pass and `K` speculative
+        `draft_ids` (plus optional `draft_probs_seq [K, V]` from the drafter), performs exact
+        Leviathan-et-al. rejection sampling sequentially through GRAIL's stateful logit processor,
+        committing accepted tokens and sampling the corrected bonus token on first rejection (or at
+        position `K` if all `K` draft tokens are accepted).
+
+        Returns `(accepted_draft_ids, next_token_id, n_accepted)`.
+        """
+        d_ids = [int(x) for x in (draft_ids.tolist() if isinstance(draft_ids, torch.Tensor) else draft_ids)]
+        k_steps = len(d_ids)
+        assert target_logits_seq.ndim == 2 and target_logits_seq.shape[0] >= k_steps + 1
+        accepted: list[int] = []
+        for i in range(k_steps):
+            z_grail = self._transform_1d(target_logits_seq[i])
+            p_grail = torch.softmax(z_grail.to(torch.float32), dim=-1)
+            tid = d_ids[i]
+            p_t = float(p_grail[tid].item()) if 0 <= tid < p_grail.numel() else 0.0
+            if draft_probs_seq is not None:
+                q_dist = draft_probs_seq[i].to(device=p_grail.device, dtype=torch.float32)
+                q_t = max(float(q_dist[tid].item()) if 0 <= tid < q_dist.numel() else 0.0, 1e-12)
+                accept_prob = min(1.0, p_t / q_t)
+            else:
+                q_dist = None
+                accept_prob = min(1.0, p_t)
+
+            u = float(torch.rand(1, generator=self.rng).item())
+            if u < accept_prob:
+                accepted.append(tid)
+                self._ingest_last_token(tid)
+            else:
+                # Sample exact residual distribution norm(max(0, p_grail - q_draft))
+                if q_dist is not None:
+                    res_p = torch.clamp(p_grail - q_dist, min=0.0)
+                    rsum = float(torch.sum(res_p).item())
+                    res_p = (res_p / rsum) if rsum > 1e-12 else p_grail
+                else:
+                    res_p = p_grail.clone()
+                    if 0 <= tid < res_p.numel():
+                        res_p[tid] = 0.0
+                    rsum = float(torch.sum(res_p).item())
+                    res_p = (res_p / rsum) if rsum > 1e-12 else p_grail
+                bonus = int(torch.multinomial(res_p.cpu(), num_samples=1, generator=self.rng).item())
+                self._ingest_last_token(bonus)
+                return accepted, bonus, len(accepted)
+
+        # All K draft tokens accepted: sample bonus token from position K
+        z_last = self._transform_1d(target_logits_seq[k_steps])
+        p_last = torch.softmax(z_last.to(torch.float32), dim=-1)
+        bonus = int(torch.multinomial(p_last.cpu(), num_samples=1, generator=self.rng).item())
+        self._ingest_last_token(bonus)
+        return accepted, bonus, len(accepted)
+
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
         if scores.shape[0] != 1:
             raise ValueError("GrailLogitsProcessor currently supports batch_size=1; instantiate one per stream.")
@@ -1031,7 +1115,7 @@ class GrailSCLogitsProcessor:
         return bias
 
     def reset(self) -> None:
-        self._last_pos_lp: torch.Tensor | None = None
+        self._last_pos_lp: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None = None
         self.state: dict[str, Any] = {
             "surp_win": [],
             "prev_ends_alpha": False,
@@ -1068,11 +1152,45 @@ class GrailSCLogitsProcessor:
             "just_comma_pivot": False,
         }
 
+    def reset_turn(self, new_prompt_text: str | None = None) -> None:
+        """Reset per-turn sentence/quote/antithesis state while preserving long-horizon anti-echo across chat turns."""
+        self._last_pos_lp = None
+        st = self.state
+        st["total_steps"] = 0
+        st["prev_ends_alpha"] = False
+        st["prev_ends_hyphen"] = False
+        st["prev_alpha_hyphen"] = False
+        st["just_ended_sent"] = False
+        st["in_quotes"] = False
+        st["cur_sent_words"] = 0
+        st["cur_para_words"] = 0
+        st["sent_tok_pos"] = 0
+        st["clause_tok_pos"] = 0
+        st["cur_sent_vec_sum"] = None
+        st["cur_sent_vec_cnt"] = 0
+        st["last_two_ids"] = ()
+        st["neg_sent_age"] = -1
+        st["prev_was_neg"] = False
+        st["just_semi_pivot"] = False
+        st["just_comma_pivot"] = False
+        if new_prompt_text:
+            self.q_basis = _build_q_basis_torch(
+                self.tok, self.lm_norm, self.vocab_size, self.tbl.exempt_set, self.device, new_prompt_text
+            )
+            self.prompt_stems = extract_prompt_stems(new_prompt_text)
+            self.prompt_stem_mask = _build_prompt_stem_mask(self.tbl, self.prompt_stems, self.device)
+
     def ingest(self, nxt: int) -> None:
         """Update rolling thermostat, anti-echo, and cadence state after sampling `nxt`."""
         surp = 2.5
-        if self._last_pos_lp is not None and 0 <= nxt < self._last_pos_lp.numel():
-            surp = float(-self._last_pos_lp[nxt].item())
+        if self._last_pos_lp is not None:
+            zp_prev, lsep_prev, cids_prev, craw_prev = self._last_pos_lp
+            if 0 <= nxt < zp_prev.numel():
+                hits = torch.nonzero(cids_prev == nxt, as_tuple=False)
+                if hits.numel() > 0:
+                    surp = float((lsep_prev - craw_prev[hits[0, 0]]).item())
+                else:
+                    surp = float((lsep_prev - zp_prev[nxt]).item())
         st = self.state
         st["total_steps"] = st.get("total_steps", 0) + 1
         piece = self.tbl.piece_by_tid[nxt] if 0 <= nxt < len(self.tbl.piece_by_tid) else self.tok.decode([nxt])
@@ -1081,7 +1199,7 @@ class GrailSCLogitsProcessor:
             st["surp_win"].pop(0)
 
         if st["sent_tok_pos"] == 0 and (not st["in_quotes"]) and 0 <= nxt < self.tbl.vocab_size:
-            oc = int(self.tbl.opener_cls[nxt].item())
+            oc = self.tbl.opener_cls_cpu[nxt]
             if oc > 0:
                 ro = st["recent_openers"]
                 ro.append(oc)
@@ -1177,10 +1295,11 @@ class GrailSCLogitsProcessor:
         lse_p = torch.logsumexp(zp, dim=-1)
         lse_n = torch.logsumexp(zn, dim=-1)
         lse_pr = torch.logsumexp(zpr, dim=-1) if z_prior is not None else lse_p
-        self._last_pos_lp = zp - lse_p
 
         k = min(96, int(n_tok))
         cand_raw_pos, cand_ids, finite_k, p_k, stats_4 = self._prestep_fn(zp, self.tbl.ws_mask, k)
+        # Cache pre-mutation cand_raw_pos alongside zp so in-place scatter into z_mod never corrupts ingest() surprisal
+        self._last_pos_lp = (zp, lse_p, cand_ids, cand_raw_pos)
         cand_neg = zn[cand_ids]
         cand_prior = zpr[cand_ids] if z_prior is not None else cand_raw_pos
         H_pos, _, ws_mass, top1_ws_f = stats_4.tolist()
@@ -1194,19 +1313,21 @@ class GrailSCLogitsProcessor:
             out_sub = torch.where(keep, zp / 0.72, self._neg_inf)
             return out_sub.to(device=z_pos.device, dtype=z_pos.dtype), 0.0
 
-        z_mod = zp.clone()
+        # Top-K-First Dynamic Masking for GRAIL-SC (O(k) on [96] instead of 8x O(V) full-vocab sweeps!)
+        z_mod = zp
+        cand_pos = cand_raw_pos
         if (not cfg.allow_poetry) and (
             st["prev_ends_hyphen"]
             or (0 < st["cur_sent_words"] < 6 and not st["just_ended_sent"])
             or (cfg.min_para_words > 0 and 0 < st["cur_para_words"] < cfg.min_para_words)
         ):
-            z_mod = torch.where(self.tbl.nl_mask[:n_tok], z_mod - 10.0, z_mod)
+            cand_pos = torch.where(self.tbl.nl_mask[cand_ids], cand_pos - 10.0, cand_pos)
         if st["prev_alpha_hyphen"]:
-            z_mod = torch.where(self.tbl.lead_sp_mask[:n_tok], z_mod - 6.0, z_mod)
+            cand_pos = torch.where(self.tbl.lead_sp_mask[cand_ids], cand_pos - 6.0, cand_pos)
         if st["prev_ends_alpha"] and ws_mass >= 0.45:
-            lp_full = z_mod - lse_p
-            spurious_glue = self.tbl.aj_mask[:n_tok] & (lp_full < math.log(0.025))
-            z_mod = torch.where(spurious_glue, z_mod - 8.0, z_mod)
+            lp_cand_glue = cand_pos - lse_p
+            spurious_glue = self.tbl.aj_mask[cand_ids] & (lp_cand_glue < math.log(0.025))
+            cand_pos = torch.where(spurious_glue, cand_pos - 8.0, cand_pos)
 
         # Two-Sided Goldilocks Surprisal Thermostat
         thermo_gain = 1.0
@@ -1233,27 +1354,25 @@ class GrailSCLogitsProcessor:
 
         in_quotes = st["in_quotes"]
         if st["sent_tok_pos"] <= 1 and not in_quotes:
-            z_mod = torch.where(self.tbl.disc_mask[:n_tok], z_mod - 1.9, z_mod)
+            cand_pos = torch.where(self.tbl.disc_mask[cand_ids], cand_pos - 1.9, cand_pos)
         if cfg.anti_antithesis > 0.0 and not in_quotes:
-            z_mod = _apply_antithesis_guard_torch(z_mod, st, self.tbl, cfg.anti_antithesis, n_tok)
+            cand_pos = _apply_antithesis_guard_cand_torch(cand_pos, cand_ids, st, self.tbl, cfg.anti_antithesis)
         if st["emdash_cool"] > 0:
-            z_mod = torch.where(self.tbl.emdash_mask[:n_tok], z_mod - 1.8, z_mod)
+            cand_pos = torch.where(self.tbl.emdash_mask[cand_ids], cand_pos - 1.8, cand_pos)
         if cfg.colon_semi_cooldown_steps > 0 and st["colon_semi_cool"] > 0 and not in_quotes:
-            z_mod = torch.where(self.tbl.colon_semi_mask[:n_tok], z_mod - 1.5, z_mod)
+            cand_pos = torch.where(self.tbl.colon_semi_mask[cand_ids], cand_pos - 1.5, cand_pos)
         if self.copy_trigrams and len(st["last_two_ids"]) == 2:
             banned_next = self.copy_trigrams.get(st["last_two_ids"])
             if banned_next:
                 for b_id in banned_next:
                     if 0 <= b_id < n_tok:
-                        z_mod[b_id] = z_mod[b_id] - 12.0
+                        cand_pos = torch.where(cand_ids == b_id, cand_pos - 12.0, cand_pos)
         if cfg.hypotactic_cadence and (not in_quotes) and st["cur_sent_words"] >= 5:
             recent_lens = st["sent_lens"][-2:]
             csw = st["cur_sent_words"]
             if csw <= 15 and ((not recent_lens) or recent_lens[-1] <= 20):
-                z_mod = torch.where(self.tbl.send_mask[:n_tok], z_mod - 0.80, z_mod)
-                z_mod = torch.where(self.tbl.cext_mask[:n_tok], z_mod + 0.30, z_mod)
-
-        cand_pos = z_mod[cand_ids]
+                cand_pos = torch.where(self.tbl.send_mask[cand_ids], cand_pos - 0.80, cand_pos)
+                cand_pos = torch.where(self.tbl.cext_mask[cand_ids], cand_pos + 0.30, cand_pos)
 
         if cfg.use_cliff_flip and (not in_quotes) and thermo_gain >= 0.6 and k >= 6:
             p0, p1 = p_k[0], p_k[1]

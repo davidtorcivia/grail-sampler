@@ -15,8 +15,9 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 - **Keeps surprisal inside a bounded band:** Raises temperature during flat passages (`s < 2.15`) and cools down noisy passages (`s > 2.68`).
 - **Damps common AI phrasing habits:** Penalizes contrastive antithesis (`not merely/just/simply ...; it / but`), repeated colons and semicolons (`colon_semi_cooldown_steps=28`), discourse clichés (`Furthermore`, `Crucially`), and non-prompt nominalizations (`-tion`, `-ment`, `-ity`) outside quotes.
 - **Optional contrastive and beam modes for aligned chat models:**
-  - **`GRAIL-SC` (Batched `B=2`, ~84% native speed):** Subtracts a second stream's log-probabilities (`log P_+ - alpha * log P_-`) gated by Jensen-Shannon divergence, with optional **Opening Alpha Surge** (`opening_alpha_boost`) over the first sentence. Supports **Cross-Frame mode** (`build_cross_frame_prompts`, `neg_style="chat_textbook"`), **In-Turn Prefill Contrast** (`build_inturn_contrast_prompts`) for strictly chat-turn models like `Gemma-4`, and **Cross-Size / Cross-Tokenizer Draft Contrast** (`make_draft_sc_stepper`).
+  - **`GRAIL-SC` (Batched `B=2`, ~84% native speed):** Subtracts a second stream's log-probabilities (`log P_+ - alpha * log P_-`) gated by Jensen-Shannon divergence, with optional **Opening Alpha Surge** (`opening_alpha_boost`) over the first sentence. Supports **Cross-Frame mode** (`build_cross_frame_prompts`, `neg_style="chat_textbook"`), **In-Turn Prefill Contrast** (`build_inturn_contrast_prompts`) for strictly chat-turn models like `Gemma-4`, and **Zero-Sync Sparse Draft Contrast** (`make_draft_sc_stepper`, `sparse_draft=True`).
   - **`GRAIL-SMC` & `Fast-SMC` (Batched `B=4` or `B=6`):** Advances parallel candidates and resamples at sentence boundaries using model-internal surprisal wave contrast, LLR, and stem-echo penalties. Setting `beam_collapse_at=100` runs the beam over the opening sentences and then collapses to `B=1` or `B=2` (`29–36 tok/s`).
+- **Multi-turn & speculative decoding ready:** Call `reset_turn()` (PyTorch) or `reset_turn_state()` (MLX) between chat turns to clear sentence/quote state while preserving long-horizon anti-echo memory, and `verify_draft_batch()` for exact Leviathan-et-al. rejection sampling over speculative or MTP draft batches (`[K+1, V]`).
 
 ![GRAIL and GRAIL-SC Pipeline](assets/tail_split_architecture.svg)
 
@@ -92,6 +93,20 @@ pip install -e ".[mlx]"
 
 ## Quickstart
 
+### Zero-Friction CLI (`grail-demo`)
+
+Compare `min_p` and GRAIL side by side on any local or HuggingFace model (MLX or PyTorch):
+
+```bash
+grail-demo \
+  --model mlx-community/Qwen3.6-35B-A3B-4bit \
+  --prompt "Explain how wild yeast, hydration, and acid balance shape sourdough crumb and flavor." \
+  --mode cross-frame \
+  --compare-minp
+
+# Optional: add --draft-model mlx-community/Qwen3-4B-Instruct-2507-4bit for Sparse Draft-Contrast
+```
+
 ### PyTorch / HuggingFace (Single-Stream `GRAIL`)
 
 ```python
@@ -109,7 +124,7 @@ proc = GrailLogitsProcessor(
     lm_head_weight=model.get_output_embeddings().weight,
     prompt_text=prompt,
     cfg=GrailConfig.goldilocks(),
-    proj_dim=128,  # 128-dim FP16 semantic projection (32x smaller, ~3.3 ms/tok on MPS)
+    proj_dim=128,  # 128-dim FP16 semantic projection (32x smaller, ~3.19 ms/tok on MPS)
 )
 
 # Pass temperature=1.0, top_p=1.0, top_k=0 so generation_config defaults do not re-clip the tail.
@@ -202,13 +217,15 @@ Evaluated on stock `Qwen3.6-35B-A3B` across 12 diverse prompts (3 systems engine
 | **`Fast-SC-SMC`** (`B=6 -> B=2` at 100 tok) | **28.9 tok/s** | 29.3% / 5.6% (3/12, **99.6%**) | **44.9% (6/12)** | 64.5% | **21.8%** | **0.177** | 2 | 7.6 / 7.2 / 6.5 | 7W – 5L |
 | **`Cross-Frame GRAIL-SC`** (`B=2`, no fork) | **35.2 tok/s** | **47.0% / 35.6% (6/12, 99.4%)** | 53.9% (4/12) | **59.0%** | 32.7% | 0.197 | **0** | 7.1 / 7.2 / 6.3 | **8W – 3L – 1T** |
 | **`Cross-Frame GRAIL-SC + Fork`** (`B=2 + B=8`) | 29.1 tok/s | 33.0% / 0.2% (4/12, 96.0%) | 61.5% (3/12) | 66.8% | 30.7% | 0.185 | **0** | 8.4 / 8.2 / 7.2 | 8W – 4L |
-| **`Dual-Failure + Surge + Fork`** (`chat_textbook`, `B=2 + B=8`) | **31.0 tok/s** | 35.7% / 2.6% (4/12, **99.9%**) | **42.5% (5/12)** | 59.5% | 29.4% | 0.212 | 1 | **8.6 / 8.3 / 8.2** | **9W – 3L** |
-| **`Draft-Contrast`** (`Qwen3.6-35B` vs. `Qwen3-4B`, `n=6`*) | 20.9 tok/s | **47.1% / 42.6% (3/6, 99.9%)** | **11.8% (5/6)** | **43.3%** | **1.7%** | 0.217 | **0** | 7.5 / 7.0 / 7.7 | 4W – 2L |
+| **`Dual-Failure + Surge + Fork`** (`chat_textbook`, `B=2 + B=8`) | **31.0 tok/s** | 35.7% / 2.6% (4/12, **99.9%**) | 42.5% (5/12) | 59.5% | 29.4% | 0.212 | 1 | **8.6 / 8.3 / 8.2** | **9W – 3L** |
+| **`Dual-Failure + S1-Only Fork`** (`s1_tokens=40, max_p_forks=0`) | 28.1 tok/s | 33.1% / 0.3% (4/12, **99.9%**) | **40.0% (6/12)** | 60.7% | **13.8%** | 0.226 | 2 | 8.5 / 8.0 / 7.8 | **9W – 3L** |
+| **`Draft-Contrast`** (Dense `Qwen3.6-35B` vs. `Qwen3-4B`, `n=6`*) | 20.9 tok/s | 47.1% / 42.6% (3/6, **99.9%**) | **11.8% (5/6)** | **43.3%** | **1.7%** | 0.217 | **0** | 7.5 / 7.0 / 7.7 | 4W – 2L |
+| **`Sparse Draft-Contrast`** (Zero-Sync `max_skip_chunk=2`, `n=6`*) | **22.6 tok/s** | **62.5% / 91.1% (4/6, 98.3%)** | 37.8% (4/6) | 45.3% | **2.0%** | **0.199** | **0** | 7.5 / 7.5 / 7.7 | 4W – 2L |
 
-*\*Draft-Contrast evaluated on a balanced 6-prompt subset (2 technical, 2 science, 1 literary, 1 essay) using `make_draft_sc_stepper` with automatic 99.9% English vocabulary alignment across tokenizers.*
+*\*Draft-Contrast evaluated on a balanced 6-prompt subset (2 technical, 2 science, 1 literary, 1 essay) using `make_draft_sc_stepper` with automatic 99.9% English vocabulary alignment across tokenizers. Zero-sync sparse skipping skips 34.6% of draft forward passes with no extra Metal syncs.*
 
-- **Dual-Failure Cross-Frame + Opening Surge + Fork (`31.0 tok/s`)** reaches **`8.6 / 8.3 / 8.2`** blind cross-family ratings (`+1.0` Accuracy and `+2.7` Naturalness over `min_p`), **`9W–3L` blind A/B wins**, **`99.9%` peak `Mesmer-9B`**, and cuts `Desklib` to `42.5%`.
-- **Cross-Size Draft-Contrast (`Qwen3.6-35B` vs. `Qwen3-4B-Instruct`)** cuts `Desklib` to **`11.8%` (`5/6 <= 20%`)** and `ModernBERT` to **`1.7%` (`6/6` sweep)** with **`47.1%` mean / `42.6%` median `Mesmer-9B`** and **`0/6` antithesis**.
+- **Dual-Failure Cross-Frame + Opening Surge + Fork (`31.0 tok/s`)** reaches **`8.6 / 8.3 / 8.2`** blind cross-family ratings (`+1.0` Accuracy and `+2.7` Naturalness over `min_p`), **`9W–3L` blind A/B wins**, and **`99.9%` peak `Mesmer-9B`**. Switching to the S1-only fork (`max_p_forks=0`) cuts `ModernBERT` to **`13.8%`** and `Desklib` to **`40.0%` (`6/12 <= 20%`)**, and on extended multi-section essays holds stem echo flat across halves (`0.171 -> 0.161` vs. `0.313 -> 0.375` drift on `min_p`; `TMR 2.4%`, `ModBERT 1.9%`, Judge `9 / 9 / 8`).
+- **Zero-Sync Sparse Draft-Contrast (`Qwen3.6-35B` vs. `Qwen3-4B-Instruct`, `22.6 tok/s`)** pushes `Mesmer-9B` to **`62.5%` mean / `91.1%` median (`4/6 >= 90%` human)**, sweeps `ModernBERT` (`2.0%` mean across `6/6` prompts) with **`0/6` antithesis**, and beats `min_p` `4W–2L` in blind A/B judging (`+8%` faster than dense draft contrast). Dense Draft-Contrast (`sparse_draft=False`) remains the lowest-`Desklib` option at **`11.8%` (`5/6 <= 20%`)**.
 - **Cross-Family In-Turn Contrast on `Gemma-4-12B-it` (8 Balanced Prompts, Native Chat Turn, Blind `Qwen3.6` Judge):**
 
 | Sampler (`Gemma-4-12B-it`, 8 Prompts) | Speed | Avg Words | Desklib AI% | TMR AI% | ModernBERT AI% | Stem Echo | Judge Acc / Coh / Nat | Blind A/B vs. `min_p` |
@@ -219,7 +236,7 @@ Evaluated on stock `Qwen3.6-35B-A3B` across 12 diverse prompts (3 systems engine
 
 ### 2. Throughput & Memory (Apple Silicon MLX & PyTorch MPS)
 
-`GRAIL` runs its token updates on GPU with a single Metal sync per token, a compiled finalizer, on-demand batched opening forks (`make_batched_grail_stepper`), and a 128-dim FP16 semantic table (`63.6 MB` for a 248k vocabulary, 32x smaller than FP32). On PyTorch MPS (`151,936` vocab, `proj_dim=128` FP16), fused static-bias + Gram-matrix `GrailLogitsProcessor` runs in **`3.30 ms/tok`** (`3.67 ms/tok` for `GrailSCLogitsProcessor`, `-36%` to `-37%` faster than baseline PyTorch).
+`GRAIL` runs its token updates on GPU with a single Metal sync per token, a compiled finalizer, on-demand batched opening forks (`make_batched_grail_stepper`), and a 128-dim FP16 semantic table (`63.6 MB` for a 248k vocabulary, 32x smaller than FP32). On PyTorch MPS (`151,936` vocab, `proj_dim=128` FP16), Top-K-First dynamic masking + zero-alloc `(z, lse)` caching + Gram-matrix Fisher-Rao brings `GrailLogitsProcessor` to **`3.19 ms/tok`** (`-38.1%` vs. `5.15 ms/tok`) and `GrailSCLogitsProcessor` to **`3.70 ms/tok`** (`-36.6%` vs. `5.84 ms/tok`).
 
 ![GRAIL Throughput and Memory](assets/v07_speed_and_memory.svg)
 

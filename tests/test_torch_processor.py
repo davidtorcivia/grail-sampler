@@ -685,6 +685,114 @@ def test_v011_surge_dualfail_inturn_and_gram_riemann() -> None:
     assert torch.all(torch.isfinite(out_r))
 
 
+def test_v012_reset_turn_verify_draft_batch_jinja_fallback_and_cli() -> None:
+    from grail_sampler import build_cross_frame_prompts, build_inturn_contrast_prompts
+    from grail_sampler.cli import build_parser
+
+    # 1. reset_turn preserves long-horizon anti-echo memory (ema_slow, recent_content) while resetting sentence/quote state
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+    proc = GrailLogitsProcessor(tok, w, prompt_text="apple orchard", cfg=GrailConfig.goldilocks())
+    proc._prompt_len = 2
+    proc._ingest_last_token(15)  # " apple"
+    proc._ingest_last_token(16)  # " orchard"
+    proc.state["in_quotes"] = True
+    proc.state["cur_sent_words"] = 12
+    proc.state["neg_sent_age"] = 3
+    proc.state["just_semi_pivot"] = True
+    assert proc.state["ema_slow"] is not None and len(proc.state["recent_content"]) >= 2
+
+    proc.reset_turn(new_prompt_text="quantization layer")
+    assert proc._prompt_len is None
+    assert proc.state["in_quotes"] is False
+    assert proc.state["cur_sent_words"] == 0
+    assert proc.state["neg_sent_age"] == -1
+    assert proc.state["just_semi_pivot"] is False
+    assert proc.state["ema_slow"] is not None
+    assert len(proc.state["recent_content"]) >= 2
+    assert "quant" in proc.prompt_stems
+
+    sc = GrailSCLogitsProcessor(tok, w, prompt_text="apple orchard", cfg=GrailSCConfig.stock_technical())
+    sc.ingest(15)
+    sc.ingest(16)
+    sc.state["in_quotes"] = True
+    sc.state["cur_sent_words"] = 9
+    sc.reset_turn(new_prompt_text="quantization layer")
+    assert sc.state["in_quotes"] is False
+    assert sc.state["cur_sent_words"] == 0
+    assert sc.state["ema_slow"] is not None
+    assert len(sc.state["recent_content"]) >= 2
+
+    # 2. verify_draft_batch: exact acceptance when draft matches peaked GRAIL target, rejection + bonus when mismatched
+    proc_v = GrailLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailConfig(use_stem_anti_echo=False, use_cliff_flip=False, use_phave_xtc=False),
+    )
+    proc_v.rng.manual_seed(7)
+    seq_logits = torch.full((4, V), -12.0)
+    seq_logits[0, 15] = 8.0   # " apple"
+    seq_logits[1, 16] = 8.0   # " orchard"
+    seq_logits[2, 25] = 8.0   # " drops"
+    seq_logits[3, 32] = 8.0   # " hangs"
+    q_match = torch.softmax(seq_logits[:3], dim=-1)
+    acc, bonus, n_acc = proc_v.verify_draft_batch(seq_logits, [15, 16, 25], draft_probs_seq=q_match)
+    assert acc == [15, 16, 25] and n_acc == 3 and bonus == 32
+
+    # Rejection case: draft proposes wrong token (id=24) with q=0.99 at step 1 -> rejected, residual samples id=16
+    proc_v.reset()
+    q_bad = torch.full((3, V), 1e-6)
+    q_bad[0, 15] = 0.99
+    q_bad[1, 24] = 0.99
+    q_bad[2, 25] = 0.99
+    q_bad = q_bad / q_bad.sum(dim=-1, keepdim=True)
+    acc2, bonus2, n_acc2 = proc_v.verify_draft_batch(seq_logits, [15, 24, 25], draft_probs_seq=q_bad)
+    assert acc2 == [15] and n_acc2 == 1 and bonus2 == 16
+
+    # Deterministic draft (draft_probs_seq=None): rejected token must be excluded from residual distribution
+    proc_v.reset()
+    seq_det = torch.full((2, V), -12.0)
+    seq_det[0, 15] = 0.0   # p ~ 0.0067
+    seq_det[0, 16] = 5.0   # p ~ 0.9933
+    seq_det[1, 25] = 8.0
+    acc3, bonus3, n_acc3 = proc_v.verify_draft_batch(seq_det, [15], draft_probs_seq=None)
+    assert acc3 == [] and n_acc3 == 0 and bonus3 == 16
+
+    # 2b. GrailSCLogitsProcessor.ingest() must record exact pre-mutation zp surprisal (not post-scatter logits)
+    sc_surp = GrailSCLogitsProcessor(tok, w, prompt_text="apple orchard", cfg=GrailSCConfig.stock_technical())
+    zp_s = torch.full((V,), -4.0)
+    zn_s = torch.full((V,), -4.0)
+    zp_s[15], zn_s[15] = 3.0, -2.0
+    zp_s[16], zn_s[16] = 2.5, 4.0
+    sb = sc_surp._static_bias[:V]
+    expected_surp = float((torch.logsumexp(zp_s + sb, dim=-1) - (zp_s + sb)[15]).item())
+    sc_surp.step_logits(zp_s, zn_s)
+    sc_surp.ingest(15)
+    assert abs(sc_surp.state["surp_win"][-1] - expected_surp) < 1e-4
+
+    # 3. Jinja TemplateError fallback when tokenizer rejects role='system'
+    class _NoSystemTemplateTok(_DummyTokenizer):
+        def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, **kwargs):
+            if any(m.get("role") == "system" for m in msgs):
+                raise RuntimeError("System role not supported by template")
+            return "[USER]" + msgs[0]["content"] + "[/USER]"
+
+    ns_tok = _NoSystemTemplateTok()
+    _, _, neg_ids = build_cross_frame_prompts(ns_tok, "Explain apple orchards", title_hint="Orchards", neg_style="chat_textbook")
+    assert len(neg_ids) > 0
+    pos_it, neg_it = build_inturn_contrast_prompts(ns_tok, "Explain apple orchards", title_hint="Orchards")
+    assert len(pos_it) > 0 and len(neg_it) > 0
+
+    # 4. CLI parser smoke test
+    args = build_parser().parse_args([
+        "--model", "Qwen3.6-35B",
+        "--draft-model", "Qwen3-4B",
+        "--prompt", "Explain B-trees.",
+        "--compare-minp",
+    ])
+    assert args.model == "Qwen3.6-35B" and args.draft_model == "Qwen3-4B" and args.compare_minp is True
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -730,6 +838,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_v011_surge_dualfail_inturn_and_gram_riemann(self) -> None:
         test_v011_surge_dualfail_inturn_and_gram_riemann()
+
+    def test_v012_reset_turn_verify_draft_batch_jinja_fallback_and_cli(self) -> None:
+        test_v012_reset_turn_verify_draft_batch_jinja_fallback_and_cli()
 
 
 if __name__ == "__main__":

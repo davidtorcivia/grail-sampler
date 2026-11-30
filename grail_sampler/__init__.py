@@ -1,4 +1,4 @@
-"""GRAIL: Geometric Riemannian Anti-Echo & Long-Horizon Decoding (0 MB, 0 Model Hooks).
+"""GRAIL: Geometric Riemannian Anti-Echo & Long-Horizon Decoding.
 
 Model-agnostic, logit-space prose & creativity sampler for any autoregressive LLM.
 Supports both PyTorch / HuggingFace (`GrailLogitsProcessor`, `GrailSCLogitsProcessor`)
@@ -7,7 +7,7 @@ requiring both backends to be installed.
 """
 from __future__ import annotations
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 
 from .common import (
     ABSTRACT_OPENER_RE,

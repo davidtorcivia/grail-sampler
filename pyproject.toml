@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grail-sampler"
-version = "0.11.0"
-description = "Model-agnostic geometric logit-space sampler (GRAIL & GRAIL-SC) for long-horizon LLM prose (0 MB extra weights, 0 hooks)."
+version = "0.12.0"
+description = "Model-agnostic geometric logit-space sampler (GRAIL & GRAIL-SC) for long-horizon LLM prose."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -31,6 +31,9 @@ all = ["torch>=2.1", "mlx>=0.18"]
 [project.urls]
 Homepage = "https://github.com/davidtorcivia/grail-sampler"
 Repository = "https://github.com/davidtorcivia/grail-sampler"
+
+[project.scripts]
+grail-demo = "grail_sampler.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
