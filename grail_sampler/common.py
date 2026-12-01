@@ -543,6 +543,7 @@ class GrailSCConfig:
     neg_refresh_window: int = 0         # Paragraph-level negative-stream anchor refresh window (e.g. 96 tok prevents LLR dilution)
     opening_alpha_boost: float = 0.0    # Extra contrastive alpha over the opening sentence (decays linearly to 0 over opening_alpha_steps)
     opening_alpha_steps: int = 28       # Token window over which opening_alpha_boost linearly decays back to base alpha
+    boost_min_p: float = 0.0            # Asymmetric plausibility gate: positive contrastive boosts require p_pos >= boost_min_p * p_max (cliche suppression stays unrestricted)
     min_para_words: int = 35
     min_tokens_before_eos: int = 0      # Suppress EOS while total_steps < min_tokens_before_eos
     anti_byline_opener: bool = False    # Suppress web/blog byline metadata tokens on steps 0..4
@@ -582,6 +583,7 @@ class GrailSCConfig:
             neg_refresh_window=96,
             colon_semi_cooldown_steps=28,
             min_para_words=40,
+            boost_min_p=0.015,
             min_tokens_before_eos=80,
             anti_byline_opener=True,
             max_fork_surp=3.15,

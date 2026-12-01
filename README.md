@@ -15,7 +15,7 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 - **Keeps surprisal inside a bounded band:** Raises temperature during flat passages (`s < 2.15`) and cools down noisy passages (`s > 2.68`).
 - **Damps common AI phrasing habits:** Penalizes contrastive antithesis (`not merely/just/simply ...; it / but`), repeated colons and semicolons (`colon_semi_cooldown_steps=28`), discourse clichés (`Furthermore`, `Crucially`), and non-prompt nominalizations (`-tion`, `-ment`, `-ity`) outside quotes.
 - **Optional contrastive and beam modes for aligned chat models:**
-  - **`GRAIL-SC` (Batched `B=2`, ~84% native speed):** Subtracts a second stream's log-probabilities (`log P_+ - alpha * log P_-`) gated by Jensen-Shannon divergence, with optional **Opening Alpha Surge** (`opening_alpha_boost`) over the first sentence. Supports **Cross-Frame mode** (`build_cross_frame_prompts`, `neg_style="chat_textbook"`), **In-Turn Prefill Contrast** (`build_inturn_contrast_prompts`) for strictly chat-turn models like `Gemma-4`, and **Zero-Sync Sparse Draft Contrast** (`make_draft_sc_stepper`, `sparse_draft=True`).
+  - **`GRAIL-SC` (Batched `B=2` or Tiny-Draft Sparse Contrast):** Subtracts a second stream's log-probabilities (`log P_+ - alpha * log P_-`) gated by Jensen-Shannon divergence, with **Asymmetric Plausibility Gating** (`boost_min_p=0.015`: suppresses clichés freely while restricting positive boosts to plausible positive-model tokens) and optional **Opening Alpha Surge** (`opening_alpha_boost`). Supports **Cross-Frame mode** (`build_cross_frame_prompts`, `neg_style="chat_textbook"`), **In-Turn Prefill Contrast** (`build_inturn_contrast_prompts`), and **Zero-Sync Sparse Draft Contrast** on both MLX (`make_draft_sc_stepper`) and PyTorch (`generate_draft_sc`).
   - **`GRAIL-SMC` & `Fast-SMC` (Batched `B=4` or `B=6`):** Advances parallel candidates and resamples at sentence boundaries using model-internal surprisal wave contrast, LLR, and stem-echo penalties. Setting `beam_collapse_at=100` runs the beam over the opening sentences and then collapses to `B=1` or `B=2` (`29–36 tok/s`).
 - **Multi-turn & speculative decoding ready:** Call `reset_turn()` (PyTorch) or `reset_turn_state()` (MLX) between chat turns to clear sentence/quote state while preserving long-horizon anti-echo memory, and `verify_draft_batch()` for exact Leviathan-et-al. rejection sampling over speculative or MTP draft batches (`[K+1, V]`).
 
@@ -26,8 +26,8 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 - [Technical Paper](paper/grail_paper.md): Fisher-Rao trust-region math, ablations, layer probes, and full tables.
 - [Essay 1: The Eight Laws of Machine Tells](posts/the_laws_of_machine_tells.md): Mechanistic analysis of tail truncation, self-echo, and chat-role collapse.
 - [Essay 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md): Design notes and trade-offs.
-- [Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md): Full multi-paragraph transcripts comparing `min_p` against GRAIL modes.
-- [Inference Engine Integrations](examples/README.md): Adapters for HuggingFace, MLX, oMLX, vLLM (V0 & V1), llama.cpp (Python & C++), and SGLang.
+- [Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md) & [Interactive HTML Showcase](docs/index.html): Full multi-paragraph transcripts comparing `min_p` against GRAIL modes.
+- [Inference Engine Integrations](examples/README.md): Adapters for HuggingFace (`generate_sc` / `generate_draft_sc`), MLX, oMLX, vLLM (V0 & V1), native C++17 [llama.cpp](examples/llamacpp_grail_sampler.hpp), and SGLang.
 
 ---
 
@@ -181,7 +181,7 @@ print(res["text"])
 | `GrailConfig.goldilocks()` | Default single-stream (technical and literary) | `kl_budget=0.24`, `adaptive_cliff_xtc=True`, `flat_temp_boost=0.20`, `hot_temp_cool=0.12`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28` |
 | `GrailConfig.minimal_goldilocks()` | Base or lightly aligned models | `kl_budget=0.16`, `use_cliff_xtc=False`, `flat_temp_boost=0.26`, `hot_temp_cool=0.12`, `tail_floor_nats=9.5` |
 | `GrailConfig.stock_technical()` | Stock RLHF chat models on long technical prose | `kl_budget=0.28`, `flat_temp_boost=0.18`, `hot_temp_cool=0.12`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6`, `anti_byline_opener=True`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28` |
-| `GrailSCConfig.stock_technical()` | Dual-stream `GRAIL-SC` and Cross-Frame `GRAIL-SC` | `alpha=0.85`, `jsd_tau=0.05`, `probe_temp=1.25`, `neg_refresh_window=96`, `min_tokens_before_eos=80`, `anti_byline_opener=True`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6` |
+| `GrailSCConfig.stock_technical()` | Dual-stream `GRAIL-SC` and Cross-Frame `GRAIL-SC` | `alpha=0.85`, `jsd_tau=0.05`, `boost_min_p=0.015`, `probe_temp=1.25`, `neg_refresh_window=96`, `min_tokens_before_eos=80`, `anti_byline_opener=True`, `tail_floor_nats=9.5`, `colon_semi_cooldown_steps=28`, `anti_nominalization=0.50`, `anti_antithesis=1.0`, `anti_syntax_echo=0.6` |
 
 ### Prompt Hygiene & Known Limits
 
@@ -219,11 +219,14 @@ Evaluated on stock `Qwen3.6-35B-A3B` across 12 diverse prompts (3 systems engine
 | **`Cross-Frame GRAIL-SC + Fork`** (`B=2 + B=8`) | 29.1 tok/s | 33.0% / 0.2% (4/12, 96.0%) | 61.5% (3/12) | 66.8% | 30.7% | 0.185 | **0** | 8.4 / 8.2 / 7.2 | 8W – 4L |
 | **`Dual-Failure + Surge + Fork`** (`chat_textbook`, `B=2 + B=8`) | 31.0 tok/s | 35.7% / 2.6% (4/12, **99.9%**) | 42.5% (5/12) | 59.5% | 29.4% | 0.212 | 1 | **8.6 / 8.3 / 8.2** | **9W – 3L** |
 | **`Dual-Failure + S1-Only Fork`** (`s1_tokens=40, max_p_forks=0`) | 28.1 tok/s | 33.1% / 0.3% (4/12, **99.9%**) | **40.0% (6/12)** | 60.7% | **13.8%** | 0.226 | 2 | 8.5 / 8.0 / 7.8 | **9W – 3L** |
-| **`Tiny-Draft Sparse Contrast`** (`Qwen3.6-35B` vs. `Qwen3-0.6B-4bit`, `n=12`) | **42.5 tok/s** | 45.6% / 33.6% (**6/12**, 99.1%) | 46.2% (4/12) | 59.5% | 33.9% | 0.223 | 2 | 8.1 / 7.2 / 7.1 | 7W – 4L – 1T |
-| **`Sparse Draft-Contrast`** (`Qwen3.6-35B` vs. `Qwen3-4B`, `n=12`) | 23.7 tok/s | 45.7% / **40.6% (6/12**, 98.3%) | 47.3% (**6/12**) | **54.5%** | **20.2%** | **0.193** | **0** | 6.9 / 6.9 / 6.6 | 6W – 5L – 1T |
+| **`Tiny-Draft Sparse Contrast`** (`Qwen3.6-35B` vs. `Qwen3-0.6B-4bit`, `n=12`) | 42.5 tok/s | 45.6% / 33.6% (**6/12**, 99.1%) | 46.2% (4/12) | 59.5% | 33.9% | 0.223 | 2 | 8.1 / 7.2 / 7.1 | 7W – 4L – 1T |
+| **`Tiny-Draft + Plausibility`** (3-seed mean `n=36`, `boost_min_p=0.015`) | **51.6 ± 1.0 tok/s** | 45.0 ± 2.9% (17/36, **99.9%**) | 55.0 ± 9.8% | **49.2 ± 6.0%** | 33.4 ± 3.6% | 0.232 | **0** *(1/36)* | 7.3 / 7.1 / 7.2 | 7W – 5L |
+| **`Tiny-Draft + Plausibility + S1 Fork`** (`3×28`, `max_p_forks=0`) | **39.2 tok/s** | 28.7% / 1.5% (3/12, **99.7%**) | **39.2% (5/12)** | 58.3% | 39.4% | **0.185** | **0** | **9.2 / 9.2 / 7.1** | **10W – 2L** |
+| **`Sparse Draft-Contrast`** (`Qwen3.6-35B` vs. `Qwen3-4B`, `n=12`) | 23.7 tok/s | 45.7% / **40.6% (6/12**, 98.3%) | 47.3% (**6/12**) | 54.5% | **20.2%** | 0.193 | **0** | 6.9 / 6.9 / 6.6 | 6W – 5L – 1T |
 
-- **Tiny-Draft Sparse Contrast (`Qwen3.6-35B` vs. `Qwen3-0.6B-4bit`, `42.5 tok/s`, `n=12`)** runs at **88% of bare `min_p` speed** (`+21%` faster than `B=2` self-contrast, `+80%` faster than a 4B drafter) by skipping `35.8%` of draft forward passes with zero extra Metal syncs. Across all 12 prompts, `min_tokens_before_eos=80` + `anti_byline_opener=True` eliminated short/byline stops (`min 97w`, 11/12 at `259–315w`), reaching **`45.6%` `Mesmer-9B` (`6/12 >= 50%`, `99.1%` peak, including `92.0%` on B-trees and `59.7%` on KV quantization)** and **`7W–4L–1T`** blind A/B wins.
-- **Dual-Failure Cross-Frame + Opening Surge + Fork (`31.0 tok/s`)** reaches **`8.6 / 8.3 / 8.2`** blind cross-family ratings (`+1.0` Accuracy and `+2.7` Naturalness over `min_p`), **`9W–3L` blind A/B wins**, and **`99.9%` peak `Mesmer-9B`**. Switching to the S1-only fork (`max_p_forks=0`) cuts `ModernBERT` to **`13.8%`** and `Desklib` to **`40.0%` (`6/12 <= 20%`)**, and on extended multi-section essays holds stem echo flat across halves (`0.171 -> 0.161` vs. `0.313 -> 0.375` drift on `min_p`; `TMR 2.4%`, `ModBERT 1.9%`, Judge `9 / 9 / 8`).
+- **Tiny-Draft + Plausibility + Fast S1 Fork (`39.2 tok/s`, `3×28`, `max_p_forks=0`)** sets the Pareto frontier on `Qwen3.6-35B`: **`10W–2L` (`83.3%`)** blind cross-family A/B wins over `min_p`, **`9.2 / 9.2 / 7.1`** blind judge scores (beating `min_p`'s `7.6 / 8.9 / 5.5` on Accuracy, Coherence, and Naturalness simultaneously), lowest 12-prompt `Desklib` (`39.2%`), **`0.185` stem echo**, and **`0/12` antithesis**.
+- **3-Seed Confidence Intervals (`Tiny-Draft + Plausibility`, `n=36` essays across 3 seeds):** **`51.6 ± 1.0 tok/s`**, **`45.0 ± 2.9%` `Mesmer-9B` P(Human)** (`17/36 >= 50%`, `99.9%` peak), **`49.2 ± 6.0%` `TMR`**, **`33.4 ± 3.6%` `ModernBERT`**, **`0.232 ± 0.017` stem echo**, `1` antithesis across 36 essays, and zero short/byline runs (`min 137–229w` across all 3 seeds).
+- **Zero-Regression Factuality & Reasoning Check (80 Verifiable Questions across `Qwen3.6-35B` and `Llama-3.1-8B`):** Comparing `min_p` vs. default `GRAIL` (`GrailConfig.goldilocks()`) across 40 math/reasoning + 40 factual QA items gives **exact `63/80` (`78.8%`) vs. `63/80` (`78.8%`)** overall and **`38/40` (`95.0%`) vs. `38/40` (`95.0%`)** on factual QA (`Qwen3.6`: `30/40` GRAIL vs. `29/40` `min_p`; `Llama-3.1-8B`: `33/40` GRAIL vs. `34/40` `min_p`).
 
 - **Cross-Family In-Turn Contrast on `Gemma-4-12B-it` (8 Balanced Prompts, Blind `Qwen3.6` Judge) and `Meta-Llama-3.1-8B-Instruct` (12 Prompts, Blind `Gemma-4` Judge):**
 
@@ -313,10 +316,11 @@ Mean across 4 document-continuation prompts (2 technical, 2 literary), judged bl
 
 ---
 
-## Running Tests & Regenerating Charts
+## Running Tests, Benchmarks & Charts
 
 ```bash
 python -m unittest discover -s tests -v
+python scripts/benchmark_throughput.py --backend torch --vocab 151936 --steps 120
 python scripts/generate_charts.py
 ```
 

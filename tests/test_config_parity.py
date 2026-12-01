@@ -124,6 +124,7 @@ class TestBackendParity(unittest.TestCase):
             "probe_temp",
             "neg_refresh_window",
             "colon_semi_cooldown_steps",
+            "boost_min_p",
             "min_para_words",
             "min_tokens_before_eos",
             "anti_byline_opener",

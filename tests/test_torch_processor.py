@@ -887,6 +887,89 @@ def test_v013_eos_guard_byline_guard_and_generate_sc() -> None:
     assert "stem_echo" in res and "rare5_pct" in res and res["tok_s"] > 0
 
 
+def test_v014_asymmetric_plausibility_gate_and_generate_draft_sc() -> None:
+    from types import SimpleNamespace
+    from grail_sampler import generate_draft_sc
+
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    w = torch.randn(V, 16)
+
+    # 1. Asymmetric plausibility gate (boost_min_p=0.05):
+    # - Token 15 (" apple"): top-1 (p_max), penalized by neg -> negative suppression MUST fire
+    # - Token 16 (" orchard"): plausible (p >= 0.05 * p_max), boosted by contrast -> positive boost MUST fire
+    # - Token 25 (" drops"): implausible (p << 0.05 * p_max), neg is super low -> positive boost MUST be blocked!
+    zp = torch.full((V,), -10.0)
+    zn = torch.full((V,), -10.0)
+    zp[15], zn[15] = 4.0, 6.0   # top-1 cliché (suppressed)
+    zp[16], zn[16] = 2.0, -4.0  # plausible candidate (p ~ 0.13 * p_max -> boosted)
+    zp[25], zn[25] = -2.0, -9.0 # implausible candidate (p ~ 0.0025 * p_max -> boost blocked!)
+    zp[32], zn[32] = -2.0, -2.0 # neutral reference at same base logit as token 25
+
+    sc_ungated = GrailSCLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailSCConfig(alpha=1.0, jsd_tau=0.02, kl_budget=1.5, boost_min_p=0.0, use_nullspace_repel=False),
+    )
+    sc_gated = GrailSCLogitsProcessor(
+        tok, w, prompt_text="apple orchard",
+        cfg=GrailSCConfig(alpha=1.0, jsd_tau=0.02, kl_budget=1.5, boost_min_p=0.05, use_nullspace_repel=False),
+    )
+    out_u, _ = sc_ungated.step_logits(zp, zn)
+    out_g, _ = sc_gated.step_logits(zp, zn)
+
+    # Without gate, implausible token 25 gets boosted well above neutral token 32
+    assert float((out_u[25] - out_u[32]).item()) > 0.5
+    # With asymmetric gate, implausible token 25 stays equal to neutral token 32, while plausible 16 still beats 15 more!
+    assert abs(float((out_g[25] - out_g[32]).item())) < 1e-3
+    assert float((out_g[16] - out_g[15]).item()) > float((zp[16] - zp[15]).item()) + 0.5
+
+    # 2. generate_draft_sc(): cross-tokenizer sparse draft-contrast with shifted vocab IDs
+    class _ShiftedTok(_DummyTokenizer):
+        def __init__(self):
+            super().__init__()
+            # Permute token IDs so same_tok is False
+            items = list(self._vocab.items())
+            self._vocab = {k: (V - 1 - v) for k, v in items}
+            self._inv = {v: k for k, v in self._vocab.items()}
+
+    tok_n = _ShiftedTok()
+
+    class _MockSingleLM(torch.nn.Module):
+        def __init__(self, vocab_size: int, fav_id: int):
+            super().__init__()
+            self.vocab_size = vocab_size
+            self.emb = torch.nn.Embedding(vocab_size, 16)
+            self.fav_id = fav_id
+            self.n_calls = 0
+
+        def get_output_embeddings(self):
+            return self.emb
+
+        def forward(self, input_ids, past_key_values=None, use_cache=True):
+            self.n_calls += 1
+            B, T = input_ids.shape
+            logits = torch.full((B, T, self.vocab_size), -6.0)
+            logits[:, -1, self.fav_id] = 4.0
+            return SimpleNamespace(logits=logits, past_key_values=(past_key_values or 0) + T)
+
+    m_pos = _MockSingleLM(V, fav_id=15)  # " apple" (content token -> triggers sparse skip on next step!)
+    m_neg = _MockSingleLM(V, fav_id=tok_n.get_vocab()[" orchard"])
+    res = generate_draft_sc(
+        m_pos, tok, [1, 2],
+        m_neg, tok_n, [tok_n.get_vocab()[" the"], tok_n.get_vocab()[" layer"]],
+        prompt_text="apple orchard",
+        cfg=GrailSCConfig(min_tokens_before_eos=4, boost_min_p=0.015),
+        max_new_tokens=6,
+        proj_dim=16,
+        seed=42,
+        sparse_draft=True,
+        max_skip_chunk=2,
+    )
+    assert len(res["token_ids"]) == 6
+    assert res["draft_skip_pct"] > 0.0
+    assert m_neg.n_calls < m_pos.n_calls  # Sparse draft actually skipped draft forward passes!
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -938,6 +1021,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_v013_eos_guard_byline_guard_and_generate_sc(self) -> None:
         test_v013_eos_guard_byline_guard_and_generate_sc()
+
+    def test_v014_asymmetric_plausibility_gate_and_generate_draft_sc(self) -> None:
+        test_v014_asymmetric_plausibility_gate_and_generate_draft_sc()
 
 
 if __name__ == "__main__":

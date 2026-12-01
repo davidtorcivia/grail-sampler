@@ -138,6 +138,7 @@ def _run_torch(args: argparse.Namespace) -> None:
         antithesis_count,
         build_cross_frame_prompts,
         build_inturn_contrast_prompts,
+        generate_draft_sc,
         generate_sc,
         stem_echo_score,
     )
@@ -185,10 +186,30 @@ def _run_torch(args: argparse.Namespace) -> None:
             opening_alpha_boost=0.45,
             opening_alpha_steps=28,
         )
-        res = generate_sc(
-            model, tok, pos_ids, neg_ids, args.prompt,
-            cfg=cfg_sc, max_new_tokens=args.max_tokens, proj_dim=args.proj_dim, seed=args.seed,
-        )
+        if args.draft_model:
+            print(f"Loading HuggingFace draft model: {args.draft_model} ...", flush=True)
+            d_tok = AutoTokenizer.from_pretrained(args.draft_model)
+            try:
+                d_model = AutoModelForCausalLM.from_pretrained(args.draft_model, dtype=dtype).to(dev)
+            except TypeError:
+                d_model = AutoModelForCausalLM.from_pretrained(args.draft_model, torch_dtype=dtype).to(dev)
+            d_model.eval()
+            if args.mode == "cross-frame":
+                _, _, d_neg_ids = build_cross_frame_prompts(
+                    d_tok, args.prompt, title_hint=title, neg_style="chat_textbook"
+                )
+            else:
+                _, d_neg_ids = build_inturn_contrast_prompts(d_tok, args.prompt, title_hint=title)
+            res = generate_draft_sc(
+                model, tok, pos_ids, d_model, d_tok, d_neg_ids, args.prompt,
+                cfg=cfg_sc, max_new_tokens=args.max_tokens, proj_dim=args.proj_dim, seed=args.seed,
+                sparse_draft=True,
+            )
+        else:
+            res = generate_sc(
+                model, tok, pos_ids, neg_ids, args.prompt,
+                cfg=cfg_sc, max_new_tokens=args.max_tokens, proj_dim=args.proj_dim, seed=args.seed,
+            )
         g_txt = res["text"]
         print(f"\n=== GRAIL ({args.mode} | {res['tok_s']:.1f} tok/s | {res['words']}w | >5n={res['rare5_pct']:.1f}% | stem_echo={res['stem_echo']:.3f} | anti={antithesis_count(g_txt)}) ===")
         print(g_txt)
@@ -218,7 +239,7 @@ def _run_torch(args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="grail-demo", description="Side-by-side min_p vs GRAIL sampler CLI.")
     parser.add_argument("--model", required=True, help="Local path or HuggingFace repo ID.")
-    parser.add_argument("--draft-model", default="", help="Optional smaller MLX draft model for sparse draft-contrast.")
+    parser.add_argument("--draft-model", default="", help="Optional smaller draft model for sparse draft-contrast (MLX or PyTorch).")
     parser.add_argument("--prompt", required=True, help="Topic or prompt to generate.")
     parser.add_argument("--title", default="", help="Optional document title header.")
     parser.add_argument("--backend", choices=("auto", "mlx", "torch"), default="auto")

@@ -7,7 +7,7 @@ requiring both backends to be installed.
 """
 from __future__ import annotations
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"
 
 from .common import (
     ABSTRACT_OPENER_RE,
@@ -53,6 +53,7 @@ __all__ = [
     "build_cross_frame_prompts",
     "build_inturn_contrast_prompts",
     "dequant_lm_head_norm",
+    "generate_draft_sc",
     "generate_sc",
     "make_batched_grail_stepper",
     "make_batched_sc_stepper",
@@ -68,7 +69,7 @@ __all__ = [
 
 def __getattr__(name: str):
     """Lazily expose PyTorch and MLX backends so installs need only one framework."""
-    if name in ("GrailLogitsProcessor", "GrailSCLogitsProcessor", "generate_sc"):
+    if name in ("GrailLogitsProcessor", "GrailSCLogitsProcessor", "generate_sc", "generate_draft_sc"):
         from . import torch_processor
         return getattr(torch_processor, name)
     if name in ("GrailSampler", "dequant_lm_head_norm", "make_batched_grail_stepper"):

@@ -1460,6 +1460,9 @@ class GrailSCLogitsProcessor:
             )
             safe_llr = torch.where(active, lpr_cand - ln_cand, self._zero)
             d_rlhf = torch.clamp(safe_llr, -cfg.delta_clip, cfg.delta_clip)
+            if cfg.boost_min_p > 0.0:
+                plaus_boost = p_abs >= (cfg.boost_min_p * p_abs[0])
+                d_rlhf = torch.where((d_rlhf > 0.0) & (~plaus_boost), self._zero, d_rlhf)
             open_boost = (
                 cfg.opening_alpha_boost * max(0.0, 1.0 - st.get("total_steps", 0) / max(cfg.opening_alpha_steps, 1))
                 if cfg.opening_alpha_boost > 0.0
@@ -1688,6 +1691,234 @@ def generate_sc(
         "token_ids": out_ids,
         "words": len(txt.split()),
         "tok_s": round(len(out_ids) / max(dt, 1e-6), 1),
+        "rare5_pct": round(rare5, 1),
+        "echo": self_echo_score(txt),
+        "stem_echo": stem_echo_score(txt),
+        "sub_clamps": sc.state["sub_clamps"],
+    }
+
+
+def generate_draft_sc(
+    model_pos: Any,
+    tok_pos: Any,
+    pos_ids: list[int],
+    model_neg: Any,
+    tok_neg: Any,
+    neg_ids: list[int],
+    prompt_text: str,
+    cfg: GrailSCConfig | None = None,
+    max_new_tokens: int = 380,
+    proj_dim: int = 128,
+    seed: int | None = None,
+    eos_ids: Iterable[int] | None = None,
+    anchor_copy_text: str = "",
+    sparse_draft: bool = True,
+    max_skip_chunk: int = 2,
+) -> dict[str, Any]:
+    """Cross-size / cross-tokenizer zero-sync Sparse Draft-Contrast for PyTorch / HuggingFace.
+
+    Runs `model_pos` at native `B = 1` speed while contrasting against a smaller instruct draft
+    model `model_neg` (`log P_large_doc - alpha * log P_small_chat`). Automatically aligns shared
+    vocabulary pieces when `tok_pos` and `tok_neg` differ and skips `model_neg` after non-exempt
+    content tokens (flushing skipped tokens in one parallel forward pass at the next word/clause
+    trigger, ~35% fewer draft passes with zero extra device syncs).
+    """
+    cfg = cfg or GrailSCConfig.stock_technical()
+
+    def _model_dev(m: Any) -> torch.device:
+        d = getattr(m, "device", None)
+        if d is not None:
+            return torch.device(d)
+        try:
+            return torch.device(next(m.parameters()).device)
+        except StopIteration:
+            return torch.device("cpu")
+
+    dev_p = _model_dev(model_pos)
+    dev_n = _model_dev(model_neg)
+
+    stop_ids = _resolve_eos_ids(tok_pos, eos_ids)
+    unk_id = getattr(tok_pos, "unk_token_id", None)
+    vp_dict = tok_pos.get_vocab()
+    vn_dict = tok_neg.get_vocab()
+    for s_tok in ("<|im_end|>", "<|endoftext|>", "<end_of_turn>", "<turn|>", "<|eot_id|>"):
+        tid = vp_dict.get(s_tok)
+        if isinstance(tid, int) and tid >= 0 and tid != unk_id:
+            stop_ids.add(tid)
+
+    out_emb = model_pos.get_output_embeddings()
+    lm_weight = out_emb.weight if out_emb is not None else None
+    sc = GrailSCLogitsProcessor(
+        tokenizer=tok_pos,
+        lm_head_weight=lm_weight,
+        prompt_text=prompt_text,
+        cfg=cfg,
+        eos_ids=stop_ids,
+        anchor_copy_text=anchor_copy_text,
+        device=dev_p,
+        proj_dim=proj_dim,
+    )
+
+    rng = torch.Generator(device="cpu")
+    if seed is not None:
+        rng.manual_seed(int(seed))
+    else:
+        rng.seed()
+
+    ex_pos_cpu = sc.tbl.ex_mask.detach().cpu().tolist()
+    ws_pos_cpu = sc.tbl.ws_mask.detach().cpu().tolist()
+
+    out_ids: list[int] = []
+    surprisals: list[float] = []
+    draft_calls = 0
+    draft_skips = 0
+    t0 = time.perf_counter()
+
+    with torch.inference_mode():
+        res_p = model_pos(input_ids=torch.tensor([pos_ids], dtype=torch.long, device=dev_p), use_cache=True)
+        res_n = model_neg(input_ids=torch.tensor([neg_ids], dtype=torch.long, device=dev_n), use_cache=True)
+        past_p = res_p.past_key_values
+        past_n = res_n.past_key_values
+        zp = res_p.logits[0, -1].to(dtype=torch.float32)
+        zn_raw = res_n.logits[0, -1].to(device=dev_p, dtype=torch.float32)
+
+        v_pos = int(zp.numel())
+        v_neg = int(zn_raw.numel())
+        same_tok = (v_pos == v_neg) and (len(vp_dict) == len(vn_dict)) and all(
+            vn_dict.get(k) == i for k, i in list(vp_dict.items())[:256]
+        )
+        if same_tok:
+            valid_map = None
+            safe_map = None
+            zn = zn_raw
+        else:
+            map_list = [-1] * v_pos
+            for piece, pid in vp_dict.items():
+                if 0 <= pid < v_pos:
+                    nid = vn_dict.get(piece)
+                    if nid is not None and 0 <= nid < v_neg:
+                        map_list[pid] = nid
+            map_t = torch.tensor(map_list, dtype=torch.long, device=dev_p)
+            valid_map = map_t >= 0
+            safe_map = torch.clamp(map_t, min=0)
+            neg_inf = torch.tensor(float("-inf"), dtype=torch.float32, device=dev_p)
+            zn = torch.where(valid_map, zn_raw[safe_map], neg_inf)
+
+        gen_pos_tail: list[int] = []
+        synced_neg_tail: list[int] = []
+        pending_pos: list[int] = []
+        last_zn = zn
+
+        def _map_zn(z_r: torch.Tensor) -> torch.Tensor:
+            z_dev = z_r.to(device=dev_p, dtype=torch.float32)
+            if same_tok:
+                return z_dev
+            assert valid_map is not None and safe_map is not None
+            return torch.where(valid_map, z_dev[safe_map], neg_inf)
+
+        def _decode_safe(tk: Any, ids: list[int]) -> str:
+            try:
+                return tk.decode(ids, skip_special_tokens=True)
+            except TypeError:
+                return tk.decode(ids)
+
+        for _ in range(int(max_new_tokens)):
+            z_out, _ = sc.step_logits(zp, zn)
+            probs = torch.softmax(z_out.to(torch.float32), dim=-1)
+            nxt = int(torch.multinomial(probs.cpu(), num_samples=1, generator=rng).item())
+            if nxt in stop_ids and len(out_ids) >= cfg.min_tokens_before_eos:
+                break
+            sc.ingest(nxt)
+            out_ids.append(nxt)
+            if sc.state["surp_win"]:
+                surprisals.append(float(sc.state["surp_win"][-1]))
+
+            res_p = model_pos(
+                input_ids=torch.tensor([[nxt]], dtype=torch.long, device=dev_p),
+                past_key_values=past_p,
+                use_cache=True,
+            )
+            past_p = res_p.past_key_values
+            zp = res_p.logits[0, -1].to(dtype=torch.float32)
+
+            pending_pos.append(nxt)
+            if (
+                sparse_draft
+                and len(pending_pos) < max_skip_chunk
+                and 0 <= nxt < len(ex_pos_cpu)
+                and (not ex_pos_cpu[nxt])
+            ):
+                draft_skips += 1
+                zn = zp
+                continue
+
+            chunk = list(pending_pos)
+            pending_pos.clear()
+            draft_calls += 1
+            if same_tok:
+                res_n = model_neg(
+                    input_ids=torch.tensor([chunk], dtype=torch.long, device=dev_n),
+                    past_key_values=past_n,
+                    use_cache=True,
+                )
+                past_n = res_n.past_key_values
+                zn = res_n.logits[0, -1].to(device=dev_p, dtype=torch.float32)
+                last_zn = zn
+            else:
+                gen_pos_tail.extend(chunk)
+                full_txt = _decode_safe(tok_pos, gen_pos_tail)
+                target_nids = tok_neg.encode(full_txt, add_special_tokens=False)
+                lcp = 0
+                lim = min(len(synced_neg_tail), len(target_nids))
+                while lcp < lim and synced_neg_tail[lcp] == target_nids[lcp]:
+                    lcp += 1
+                if lcp == len(synced_neg_tail) and len(target_nids) > lcp:
+                    delta = target_nids[lcp:]
+                    res_n = model_neg(
+                        input_ids=torch.tensor([delta], dtype=torch.long, device=dev_n),
+                        past_key_values=past_n,
+                        use_cache=True,
+                    )
+                    past_n = res_n.past_key_values
+                    synced_neg_tail.extend(delta)
+                    zn = _map_zn(res_n.logits[0, -1])
+                    last_zn = zn
+                elif lcp < len(synced_neg_tail):
+                    tail_n = target_nids[-64:]
+                    res_n = model_neg(
+                        input_ids=torch.tensor([neg_ids + tail_n], dtype=torch.long, device=dev_n),
+                        use_cache=True,
+                    )
+                    past_n = res_n.past_key_values
+                    synced_neg_tail[:] = list(target_nids)
+                    zn = _map_zn(res_n.logits[0, -1])
+                    last_zn = zn
+                else:
+                    zn = last_zn
+
+                if len(gen_pos_tail) > 56:
+                    cut = 32
+                    while cut < len(gen_pos_tail) - 12 and not (
+                        0 <= gen_pos_tail[cut] < len(ws_pos_cpu) and ws_pos_cpu[gen_pos_tail[cut]]
+                    ):
+                        cut += 1
+                    if cut < len(gen_pos_tail) - 8:
+                        p_nids = tok_neg.encode(_decode_safe(tok_pos, gen_pos_tail[:cut]), add_special_tokens=False)
+                        r_nids = tok_neg.encode(_decode_safe(tok_pos, gen_pos_tail[cut:]), add_special_tokens=False)
+                        if p_nids + r_nids == synced_neg_tail:
+                            del gen_pos_tail[:cut]
+                            del synced_neg_tail[: len(p_nids)]
+
+    dt = time.perf_counter() - t0
+    txt = _decode_safe(tok_pos, out_ids).strip()
+    rare5 = (100.0 * sum(1 for s in surprisals if s > 5.0) / len(surprisals)) if surprisals else 0.0
+    skip_pct = round(100.0 * draft_skips / max(draft_calls + draft_skips, 1), 1)
+    return {
+        "text": txt,
+        "token_ids": out_ids,
+        "words": len(txt.split()),
+        "tok_s": round(len(out_ids) / max(dt, 1e-6), 1),
+        "draft_skip_pct": skip_pct,
         "rare5_pct": round(rare5, 1),
         "echo": self_echo_score(txt),
         "stem_echo": stem_echo_score(txt),

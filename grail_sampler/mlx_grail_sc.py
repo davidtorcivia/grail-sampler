@@ -984,6 +984,9 @@ class GrailSCSampler:
             safe_llr = mx.where(active, lpr_cand - ln_cand, 0.0)
             raw_llr = mx.clip(safe_llr, -cfg.delta_clip, cfg.delta_clip)
             d_rlhf = mx.where(active, raw_llr * jsd_gate_mx, 0.0)
+            if cfg.boost_min_p > 0.0:
+                plaus_boost = p_cand_abs >= (cfg.boost_min_p * p_max)
+                d_rlhf = mx.where((d_rlhf > 0.0) & (~plaus_boost), 0.0, d_rlhf)
             open_boost = (
                 cfg.opening_alpha_boost * max(0.0, 1.0 - state["total_steps"] / max(cfg.opening_alpha_steps, 1))
                 if cfg.opening_alpha_boost > 0.0
