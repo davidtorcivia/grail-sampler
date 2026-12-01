@@ -125,9 +125,9 @@
             <h3 class="spec-name">Subword vs. Word-Boundary Split</h3>
             <div class="spec-param">min_p=0.02, T=0.72 | floor=9.5 nats</div>
             <p class="spec-body">
-              Mid-word continuations are clamped tight (<code>min_p=0.02, T=0.72</code>), so spelling stays intact,
-              while word-start positions keep a <code>9.5</code>-nat tail floor, so rare specific vocabulary remains
-              reachable. The asymmetry is deliberate: strictness inside the word, breadth at the boundary.
+              When continuation is true, <code>min_p=0.02</code> and <code>T=0.72</code> keep spelling and word
+              fragments intact across the boundary. When continuation is false, <code>min_p</code> is skipped and only
+              a <code>9.5</code>-nat far-tail floor is applied, letting rare words stay selectable.
             </p>
           </div>
 
@@ -136,9 +136,9 @@
             <h3 class="spec-name">Fisher–Rao KL Anti-Echo</h3>
             <div class="spec-param">KL &le; 0.24 | 5-char stem + JL-128</div>
             <p class="spec-body">
-              GRAIL maintains running counts across recent tokens, 5-character stems, sentence-opener classes, and
-              dual-timescale embedding repulsion, all inside a Fisher-Rao KL trust region orthogonal to the prompt, so
-              long-horizon vocabulary echoes decay rather than amplify.
+              Step 2 tracks running counts for recent tokens, 5-character stems, sentence-opener classes, and fast/slow
+              128-dim <code>lm_head</code> embeddings. It combines these penalties via Gram-Schmidt orthogonal to
+              prompt embeddings, then rescales so KL divergence stays under <code>kl_budget</code> (<code>0.24</code>).
             </p>
           </div>
 
@@ -147,10 +147,9 @@
             <h3 class="spec-name">Rolling Surprisal Thermostat</h3>
             <div class="spec-param">window=64t | [2.15, 2.68] nats</div>
             <p class="spec-body">
-              GRAIL's rolling 64-token surprisal thermostat gently raises temperature during flat, predictable stretches
-              (below <code>2.15</code> nats per token) and cools noisy stretches (above <code>2.68</code> nats) to keep
-              long essays steady. The 64-token window makes feedback controllable without reacting to single-token
-              jitter, which would destabilize the prose.
+              Step 3 maintains a rolling mean surprisal over the last 64 tokens. The word-start temperature is
+              increased when this mean falls below <code>2.15</code> nats and decreased when it exceeds
+              <code>2.68</code> nats.
             </p>
           </div>
 
@@ -159,9 +158,9 @@
             <h3 class="spec-name">Structural Habit Damping</h3>
             <div class="spec-param">cooldown=28t | quote-exempt</div>
             <p class="spec-body">
-              Contrastive antithesis pivots, repeated colons, semicolons, and em-dashes, stock discourse openers,
-              non-prompt nominalizations outside quotes, and early EOS or blog-byline openers are damped directly on
-              word starts without touching quoted speech.
+              Word-start masks damp contrastive antithesis triggers, colons/semicolons within a 28-token cooldown,
+              stock discourse openers, non-prompt nominalizations outside quotes, and premature EOS or byline headers.
+              Quote parity disables lexical penalties inside quoted speech.
             </p>
           </div>
 
@@ -170,10 +169,10 @@
             <h3 class="spec-name">Contrastive &amp; Tiny-Draft SC</h3>
             <div class="spec-param">alpha=0.85 | boost_min_p=0.015</div>
             <p class="spec-body">
-              <code>GRAIL-SC</code> subtracts an aligned chat/textbook stream gated by Jensen-Shannon divergence, then
-              applies an asymmetric plausibility gate (<code>boost_min_p=0.015</code>) so positive boosts only land on
-              tokens the model actually finds plausible. Pairing a 35B target with a 0.6B zero-sync sparse drafter runs
-              at 39 to 52 tokens per second on Apple Silicon.
+              Subtract logits from the chat/textbook negative stream gated by JSD and an asymmetric plausibility gate
+              (<code>boost_min_p=0.015</code>) so positive boosts only apply to tokens the target model already
+              supports. Pairing a 35B target with a 0.6B zero-sync sparse drafter runs at 39 to 52 tok/s on Apple
+              Silicon.
             </p>
           </div>
         </div>
@@ -197,6 +196,33 @@
       </div>
     </section>
 
+    <section class="band" id="fine-tuned">
+      <div class="wrap">
+        <div class="band-head">
+          <h2>Fine-Tuned Models: Artaud + GRAIL</h2>
+          <p>
+            Stock RLHF checkpoints concentrate probability mass on a narrow set of stylistic patterns, driving many
+            expressions to near-zero probability before sampling begins. GRAIL on Artaud (fine-tuned from
+            Inkling-2-Mini) operates across a distribution that preserves rare syntax and vocabulary, eliminating
+            self-echo and clearing all four detectors (Desklib &lt;1%, TMR &lt;2%, ModernBERT &lt;3%, Mesmer up to
+            96.5% human).
+          </p>
+        </div>
+
+        <div class="instrument">
+          <div class="inst-top">
+            <div class="specimen-list" id="artaud-tabs" role="tablist" aria-label="Artaud fine-tuned transcripts"></div>
+            <div class="mode-switch">
+              <button class="mode-opt active" type="button" id="artaud-split">Split</button>
+              <button class="mode-opt" type="button" id="artaud-flip">Flip</button>
+              <button class="mode-opt" type="button" id="artaud-tells" aria-pressed="false">Diff Tells</button>
+            </div>
+          </div>
+          <div id="artaud-stage"></div>
+        </div>
+      </div>
+    </section>
+
     <section class="band-console" id="benchmarks">
       <div class="wrap">
         <div class="band-head">
@@ -204,12 +230,13 @@
           <p>
             Unmodified <code>Qwen3.6-35B-A3B</code>, <code>Gemma-4-12B-it</code>, and
             <code>Meta-Llama-3.1-8B-Instruct</code> across four independent detectors, blind cross-family judges,
-            3-seed runs, and an 80-question verifiable QA harness.
+            3-seed runs, throughput measurements, and an 80-question verifiable QA harness.
           </p>
         </div>
 
         <div class="bench-tabs" role="tablist" aria-label="Benchmark suites">
           <button class="bench-tab active" type="button" data-bench="qwen36">Qwen3.6 12-Prompt</button>
+          <button class="bench-tab" type="button" data-bench="throughput">Standard GRAIL &amp; Speed</button>
           <button class="bench-tab" type="button" data-bench="crossfam">Gemma-4 &amp; Llama-3.1</button>
           <button class="bench-tab" type="button" data-bench="samplers">9 Samplers Head-to-Head</button>
           <button class="bench-tab" type="button" data-bench="qa80">QA-80 Parity</button>
@@ -405,6 +432,7 @@
               <thead>
                 <tr>
                   <th>Sampler (Stock Qwen3.6-35B-A3B, 4 Prompts)</th>
+                  <th class="num">Speed</th>
                   <th>Mesmer Human (Peak)</th>
                   <th class="num">Desklib AI%</th>
                   <th class="num">TMR AI%</th>
@@ -418,6 +446,7 @@
               <tbody>
                 <tr>
                   <td>min_p (Nguyen et al. 2024)</td>
+                  <td class="num">41.3 tok/s</td>
                   <td>0.0% (0.0%)</td>
                   <td class="num">99.5%</td>
                   <td class="num">71.3%</td>
@@ -429,6 +458,7 @@
                 </tr>
                 <tr>
                   <td>top_p (Holtzman et al. 2020)</td>
+                  <td class="num">42.6 tok/s</td>
                   <td>0.0% (0.0%)</td>
                   <td class="num">99.7%</td>
                   <td class="num">95.2%</td>
@@ -440,6 +470,7 @@
                 </tr>
                 <tr>
                   <td>DRY (Repetition Penalty)</td>
+                  <td class="num">41.1 tok/s</td>
                   <td>0.0% (0.0%)</td>
                   <td class="num">94.3%</td>
                   <td class="num">71.6%</td>
@@ -451,6 +482,7 @@
                 </tr>
                 <tr>
                   <td>Typical (Meister et al. 2023)</td>
+                  <td class="num">40.8 tok/s</td>
                   <td>3.5% (14.0%)</td>
                   <td class="num">62.8%</td>
                   <td class="num">58.6%</td>
@@ -462,6 +494,7 @@
                 </tr>
                 <tr>
                   <td>XTC (Standalone)</td>
+                  <td class="num">41.1 tok/s</td>
                   <td>17.0% (67.9%)</td>
                   <td class="num">80.8%</td>
                   <td class="num">74.7%</td>
@@ -473,6 +506,7 @@
                 </tr>
                 <tr>
                   <td>Eta (Hewitt et al. 2022)</td>
+                  <td class="num">40.6 tok/s</td>
                   <td>18.9% (70.8%)</td>
                   <td class="num">73.6%</td>
                   <td class="num">65.5%</td>
@@ -484,6 +518,7 @@
                 </tr>
                 <tr class="win">
                   <td>GRAIL-SC (Batched B=2, Anchor)</td>
+                  <td class="num">33.9 tok/s</td>
                   <td>14.9% (55.1%)</td>
                   <td class="num">17.6%</td>
                   <td class="num">28.0%</td>
@@ -495,6 +530,7 @@
                 </tr>
                 <tr>
                   <td>GRAIL-SMC (Sentence-Aligned B=4)</td>
+                  <td class="num">20.5 tok/s</td>
                   <td>29.3% (89.6%)</td>
                   <td class="num">62.4%</td>
                   <td class="num">76.4%</td>
@@ -506,6 +542,7 @@
                 </tr>
                 <tr class="win">
                   <td>GRAIL-SC-SMC (Sentence-Aligned K=3, B=6)</td>
+                  <td class="num">18.6 tok/s</td>
                   <td>24.8% (98.8%)</td>
                   <td class="num">25.7%</td>
                   <td class="num">41.5%</td>
@@ -514,6 +551,80 @@
                   <td class="num">0.201</td>
                   <td class="num">0</td>
                   <td class="num">8.0 / 8.5 / 8.0</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bench-panel" id="panel-throughput">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Mode (Apple Silicon MLX, JL-128 63.6–67.1 MB)</th>
+                  <th class="num">Qwen3.6-35B (MoE)</th>
+                  <th class="num">Gemma-4-12B (Dense)</th>
+                  <th class="num">Artaud (Inkling-2)</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>min_p (T=0.8, min_p=0.05)</td>
+                  <td class="num">40.5 tok/s (100%)</td>
+                  <td class="num">42.4 tok/s (100%)</td>
+                  <td class="num">51.3 tok/s</td>
+                  <td>Bare mlx-lm baseline</td>
+                </tr>
+                <tr class="win">
+                  <td>Standard GRAIL (single-stream)</td>
+                  <td class="num">40.2 tok/s (99.3%)</td>
+                  <td class="num">36.0 tok/s (84.9%)</td>
+                  <td class="num">54.0 tok/s</td>
+                  <td>0.18 ms/tok overhead on Qwen3.6; 3.19 ms/tok on PyTorch MPS (V=151k)</td>
+                </tr>
+                <tr>
+                  <td>Standard GRAIL + B=4 opening fork</td>
+                  <td class="num">33.5 tok/s (82.7%)</td>
+                  <td class="num">31.8 tok/s (75.0%)</td>
+                  <td class="num">—</td>
+                  <td>Native B=1 KV cache; merges only at forks</td>
+                </tr>
+                <tr>
+                  <td>GRAIL-SC (batched B=2)</td>
+                  <td class="num">33.9 tok/s (83.7%)</td>
+                  <td class="num">32.0 tok/s (75.5%)</td>
+                  <td class="num">—</td>
+                  <td>Positive + contrastive stream in one pass; 3.70 ms/tok on PyTorch MPS</td>
+                </tr>
+                <tr class="win">
+                  <td>Tiny-Draft Sparse Contrast (35B + 0.6B)</td>
+                  <td class="num">51.6 &plusmn; 1.0 tok/s</td>
+                  <td class="num">—</td>
+                  <td class="num">—</td>
+                  <td>Zero-sync syntax-gated skipping; 39.2 tok/s with S1 fork (10W–2L A/B)</td>
+                </tr>
+                <tr>
+                  <td>Fast-SMC (B=4 &rarr; B=1 at 100 tok)</td>
+                  <td class="num">36.3 tok/s</td>
+                  <td class="num">—</td>
+                  <td class="num">—</td>
+                  <td>+77% faster than full-length B=4 SMC</td>
+                </tr>
+                <tr>
+                  <td>GRAIL-SMC (full-length B=4)</td>
+                  <td class="num">20.5 tok/s (50.6%)</td>
+                  <td class="num">24.1 tok/s (56.8%)</td>
+                  <td class="num">—</td>
+                  <td>4 parallel trajectories</td>
+                </tr>
+                <tr>
+                  <td>GRAIL-SC-SMC (full-length K=3, B=6)</td>
+                  <td class="num">18.6 tok/s (45.9%)</td>
+                  <td class="num">17.1 tok/s (40.3%)</td>
+                  <td class="num">—</td>
+                  <td>3 dual-contrastive trajectories (6 streams)</td>
                 </tr>
               </tbody>
             </table>
@@ -880,6 +991,163 @@
           });
         });
       });
+
+      // Fine-Tuned Artaud + GRAIL Comparator
+      var artaudList = window.ARTAUD_SAMPLES || [];
+      var aIdx = 0;
+      var aMode = "split";
+      var aFlipSide = "grail";
+      var aTells = false;
+
+      var aTabs = document.getElementById("artaud-tabs");
+      var aStage = document.getElementById("artaud-stage");
+      var aBtnSplit = document.getElementById("artaud-split");
+      var aBtnFlip = document.getElementById("artaud-flip");
+      var aBtnTells = document.getElementById("artaud-tells");
+
+      function renderArtaud() {
+        aTabs.textContent = "";
+        artaudList.forEach(function (s, idx) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.className = "spec-btn" + (idx === aIdx ? " active" : "");
+          b.setAttribute("role", "tab");
+          b.setAttribute("aria-selected", idx === aIdx ? "true" : "false");
+          b.textContent = "0" + (idx + 1) + "  " + s.title.split("(")[0].trim();
+          b.addEventListener("click", function () {
+            aIdx = idx;
+            renderArtaud();
+          });
+          aTabs.appendChild(b);
+        });
+
+        var cur = artaudList[aIdx];
+        if (!cur) return;
+        aBtnSplit.style.display = cur.paired ? "" : "none";
+        aBtnFlip.style.display = cur.paired ? "" : "none";
+        aStage.textContent = "";
+
+        var delta = document.createElement("div");
+        delta.className = "delta-strip";
+        var leftMeta = document.createElement("div");
+        var dt = document.createElement("span");
+        dt.className = "delta-title";
+        dt.textContent = cur.title;
+        var dm = document.createElement("span");
+        dm.className = "delta-model";
+        dm.textContent = cur.model;
+        leftMeta.appendChild(dt);
+        leftMeta.appendChild(dm);
+
+        var rightMeta = document.createElement("div");
+        rightMeta.className = "delta-items";
+        if (cur.paired) {
+          window.renderDeltaItems(rightMeta, cur.baseMetrics, cur.grailMetrics);
+        } else {
+          ["Mesmer Human", "Desklib AI", "ModernBERT AI"].forEach(function (lbl) {
+            var gm = (cur.grailMetrics || []).find(function (m) { return m.label === lbl; });
+            if (!gm) return;
+            var chip = document.createElement("span");
+            chip.className = "delta-chip";
+            chip.appendChild(document.createTextNode(lbl + ": "));
+            var st = document.createElement("strong");
+            if (gm.good) st.className = "is-good";
+            st.textContent = gm.val;
+            chip.appendChild(st);
+            rightMeta.appendChild(chip);
+          });
+        }
+        var perm = document.createElement("a");
+        perm.className = "delta-perm";
+        perm.href = "samples.html#" + cur.id;
+        perm.textContent = "Permalink →";
+        rightMeta.appendChild(perm);
+        delta.appendChild(leftMeta);
+        delta.appendChild(rightMeta);
+        aStage.appendChild(delta);
+
+        if (cur.paired) {
+          var flipBar = document.createElement("div");
+          flipBar.className = "flip-bar" + (aMode === "flip" ? " visible" : "");
+          var flipLabel = document.createElement("span");
+          flipLabel.textContent = aFlipSide === "grail"
+            ? "ACTIVE: " + cur.mode
+            : "ACTIVE: " + cur.baseNote;
+          var flipBtn = document.createElement("button");
+          flipBtn.type = "button";
+          flipBtn.className = "flip-trigger";
+          flipBtn.textContent = aFlipSide === "grail" ? "Flip to min_p" : "Flip to GRAIL";
+          flipBtn.addEventListener("click", function () {
+            aFlipSide = aFlipSide === "grail" ? "base" : "grail";
+            renderArtaud();
+          });
+          flipBar.appendChild(flipLabel);
+          flipBar.appendChild(flipBtn);
+          aStage.appendChild(flipBar);
+        }
+
+        var spread = document.createElement("div");
+        if (!cur.paired) {
+          spread.className = "spread single-pane";
+        } else {
+          spread.className = "spread" + (aMode === "flip" ? " flip-mode" : "");
+          spread.setAttribute("data-showing", aFlipSide);
+        }
+
+        function buildCol(isGrail) {
+          var col = document.createElement("div");
+          col.className = "spread-col " + (isGrail ? "col-grail" : "col-base");
+          var top = document.createElement("div");
+          var ch = document.createElement("div");
+          ch.className = "col-head";
+          var st = document.createElement("strong");
+          st.textContent = isGrail ? cur.mode : cur.baseNote;
+          var sideTag = document.createElement("span");
+          sideTag.textContent = isGrail ? "GRAIL" : "BASELINE";
+          ch.appendChild(st);
+          ch.appendChild(sideTag);
+          var prose = document.createElement("div");
+          prose.className = "prose";
+          window.renderProse(prose, isGrail ? cur.grailText : cur.baseText, aTells);
+          top.appendChild(ch);
+          top.appendChild(prose);
+          var foot = document.createElement("div");
+          foot.className = "col-foot";
+          window.renderMetricsLine(foot, isGrail ? cur.grailMetrics : cur.baseMetrics);
+          col.appendChild(top);
+          col.appendChild(foot);
+          return col;
+        }
+
+        if (cur.paired) spread.appendChild(buildCol(false));
+        spread.appendChild(buildCol(true));
+        aStage.appendChild(spread);
+      }
+
+      aBtnSplit.addEventListener("click", function () {
+        aMode = "split";
+        aBtnSplit.classList.add("active");
+        aBtnFlip.classList.remove("active");
+        renderArtaud();
+      });
+      aBtnFlip.addEventListener("click", function () {
+        if (aMode === "flip") {
+          aFlipSide = aFlipSide === "grail" ? "base" : "grail";
+        } else {
+          aMode = "flip";
+          aBtnFlip.classList.add("active");
+          aBtnSplit.classList.remove("active");
+        }
+        renderArtaud();
+      });
+      aBtnTells.addEventListener("click", function () {
+        aTells = !aTells;
+        aBtnTells.classList.toggle("active", aTells);
+        aBtnTells.setAttribute("aria-pressed", aTells ? "true" : "false");
+        renderArtaud();
+      });
+
+      renderArtaud();
     })();
   </script>
 </body>

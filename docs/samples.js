@@ -786,3 +786,215 @@ window.GRAIL_SAMPLES = [
     "grailText": "This ten-thousand‑fold gap forces distributed systems to add numerous mitigations—retries, retransmissions, health checks, redundancy, and fencing—that inflate deployment cost and operational complexity. The root of the long tail is packet loss in host‑to‑switch and switch‑to‑switch queues. Engineers blame three culprits: insufficient buffer memory, flaky hardware, and competing traffic bursts that last 40 µs to 10 ms. Remedies such as jump‑start drop detection or ACK rescheduling treat the symptoms but ignore the underlying cause.\n\nA careful investigation reveals that the crucial metric is the **aggregate amount of burstiness** present at ingress across multiple processors simultaneously, not the peak burst of a single chip. Traditional FIFO/QFQ (Drop‑Tail) queues suffer because a sudden surge on one core overflows its buffer, instantly raising latency for every co‑located TCP flow by several milliseconds and spawning network timeouts. \n\n**Two new algorithms** solve the problem by targeting aggregate burstiness: **PIE (Proportional Integral‑Rate Enhanced) Drop** and **RED (Random Early Detection)**. Unlike Drop‑Tail, PIE and RED never wait for a queue to fill before discarding packets. They keep the per‑core queue well below capacity, keep host‑to‑switch latency steady at ~25 µs, and extend the same discipline to switch‑to‑switch links, slashing egress queuing and preserving bandwidth. The net effect is roughly a ten‑fold reduction in cluster latency—from >10 ms to < 1 ms.\n\nIncidents stemming from packet loss cripple uptime. Outages trace back to microsecond spikes: at the host level to NIC queue overflows or compression failures, at the switch level to poorly designed crossbars."
   }
 ];
+
+// Verified fine-tuned model (Artaud) + GRAIL transcripts.
+window.ARTAUD_SAMPLES = [
+  {
+    "id": "artaud-notebooks",
+    "domain": "Literary Essay",
+    "domainTag": "literary",
+    "title": "On Keeping Old Notebooks",
+    "model": "Artaud (Fine-Tuned Inkling-2-Mini)",
+    "mode": "Single-Stream GRAIL (goldilocks, 54.0 tok/s)",
+    "baseNote": "Artaud + min_p (T=0.8, min_p=0.05, 51.2 tok/s)",
+    "paired": true,
+    "baseMetrics": [
+      {
+        "label": "Words",
+        "val": "477"
+      },
+      {
+        "label": "Speed",
+        "val": "51.2 tok/s"
+      },
+      {
+        "label": "Mesmer Human",
+        "val": "0.0%",
+        "good": false
+      },
+      {
+        "label": "Desklib AI",
+        "val": "77.2%",
+        "good": false
+      },
+      {
+        "label": "TMR AI",
+        "val": "97.8%",
+        "good": false
+      },
+      {
+        "label": "ModernBERT AI",
+        "val": "98.7%",
+        "good": false
+      },
+      {
+        "label": "Stem Echo",
+        "val": "0.322",
+        "good": false
+      }
+    ],
+    "grailMetrics": [
+      {
+        "label": "Words",
+        "val": "450"
+      },
+      {
+        "label": "Speed",
+        "val": "54.0 tok/s"
+      },
+      {
+        "label": "Mesmer Human",
+        "val": "28.2%",
+        "good": true
+      },
+      {
+        "label": "Desklib AI",
+        "val": "13.2%",
+        "good": true
+      },
+      {
+        "label": "TMR AI",
+        "val": "11.4%",
+        "good": true
+      },
+      {
+        "label": "ModernBERT AI",
+        "val": "1.4%",
+        "good": true
+      },
+      {
+        "label": "Stem Echo",
+        "val": "0.114",
+        "good": true
+      }
+    ],
+    "baseText": "The first thing I do when I sit down to write is look over my shoulder to make sure no one is listening. Then I open the notebook and read what I wrote yesterday, or this morning, or last night, depending on how long it is before the words come. There is a right way to do this. You must read with the mind of a child, a skeptical child, but a child. If you find yourself approaching the text with the mind of a professor, you will find yourself falling into the trap of the essay, the trap of the thesis. You will find yourself thinking, This is what I am going to say. And you will be wrong. You are not going to say it. You are going to say something else. Something that has been waiting for you.\n\nI have kept diaries since I was twenty-three, and although I have thrown away many of them, I have kept some going back to the beginning. In them I can see myself as a young woman, and as a young woman is supposed to be. I can see the things I liked, and the things I didn’t like, and I can see the way I wrote. The handwriting is very hard to read. The words are small and cramped, and the pen scratches a harsh, ugly line across the page. The sentences are all wrong. I can see the things I was thinking, and the things I wasn’t thinking. I can see what I was afraid of, and what I was not afraid of.\n\nSometimes I open one of these notebooks and find myself surprised by what I find inside. The first thing that strikes me is how young I look, how much younger than I am today. The second thing is how much I have changed. I remember thinking that the person who wrote those entries was someone else. But it was me. It is always me.\n\nWhat is it about the past that makes us want to hold on to it? Is it the same thing that makes us want to throw it away?\n\nI think it has to do with the fact that, in the past, we were not yet who we are today. The diaries show us a self that was still forming, and that still had the capacity to surprise us. We are no longer that self, and yet we can still reach back and touch it, like a ghost. The past is not something we can change, but it is something we can visit.\n\nI think the reason I keep diaries is because I am afraid of losing the past. But I also think the reason I keep them is because I am afraid of losing the present. The diaries are a way of making sure that the present does",
+    "grailText": "I keep my old notebooks the way some people keep their first marriages: in case they ever need to be reopened. There is a method to this. If you make it a rule, however arbitrary and irrational, to spend fifteen minutes every morning flipping through yesterday’s journal and the previous week’s, you will come to know its contents almost as a lover. Not in an intimate or confessional sense, that would put too fine a point on it. I have found that when you are looking at the same page every day, your feelings about that page change radically and come to mean very little. This is a useful thing. Journal keeping is only hard at first, so anyone who balks is not the sort who makes friends for keeps.\n\nJournal keeping is only hard at first. The early struggles with the pen—with the idea of making marks on the page, of having thoughts that are worth transferring from one mind to another by means of ink and paper—are only the beginning. The real and lasting difficulty comes later. That difficulty is not so much the inarticulateness of one’s own experience, though that is an important factor; the experience itself can no longer be remembered.\n\nThe problem presents itself after a while in the form of an itch, perhaps beginning in the margins. Words start itching on their own. Every so often you find yourself unable to sleep or to concentrate on anything else but the pages, the half-formed impressions that were dumped over the side of your consciousness onto the white page, in a single spasm of self-expression, and now must work their way back. There comes a time, too, when the itch becomes painful; it is no longer a question of wanting to sit down and put pen to paper because you have something on your mind; no, you have something on your mind, and it wants you, insists, commands—you sit down before the keyboard.\n\nI am not one of these. I have tried returning again and again, and the last effort comes near to the wrenching of the world from its orbit and center. But one must get rid of one’s opinions, of one’s passions; one must forget about what has been learned and how one used to feel—in other words, all those things that must be left behind when the past is to be brought to bear upon the present, that can make no use at all, that put only a dark cloud in the way of one’s clear thinking.\n\nThis has been the experience of embarking on a new project after returning from a long vacation, as if the cage had shifted in the night."
+  },
+  {
+    "id": "artaud-self-echo",
+    "domain": "ML Systems",
+    "domainTag": "systems",
+    "title": "The Geometry of Self-Echo in Long-Horizon Generation",
+    "model": "Artaud (Fine-Tuned Inkling-2-Mini)",
+    "mode": "Single-Stream GRAIL (goldilocks, 54.0 tok/s)",
+    "baseNote": "Artaud + min_p (T=0.8, min_p=0.05, 51.4 tok/s)",
+    "paired": true,
+    "baseMetrics": [
+      {
+        "label": "Words",
+        "val": "457"
+      },
+      {
+        "label": "Speed",
+        "val": "51.4 tok/s"
+      },
+      {
+        "label": "Mesmer Human",
+        "val": "0.0%",
+        "good": false
+      },
+      {
+        "label": "Desklib AI",
+        "val": "99.8%",
+        "good": false
+      },
+      {
+        "label": "TMR AI",
+        "val": "56.2%",
+        "good": false
+      },
+      {
+        "label": "ModernBERT AI",
+        "val": "99.0%",
+        "good": false
+      },
+      {
+        "label": "Stem Echo",
+        "val": "0.328",
+        "good": false
+      }
+    ],
+    "grailMetrics": [
+      {
+        "label": "Words",
+        "val": "348"
+      },
+      {
+        "label": "Speed",
+        "val": "54.0 tok/s"
+      },
+      {
+        "label": "Mesmer Human",
+        "val": "0.0%",
+        "good": false
+      },
+      {
+        "label": "Desklib AI",
+        "val": "0.7%",
+        "good": true
+      },
+      {
+        "label": "TMR AI",
+        "val": "1.7%",
+        "good": true
+      },
+      {
+        "label": "ModernBERT AI",
+        "val": "1.5%",
+        "good": true
+      },
+      {
+        "label": "Stem Echo",
+        "val": "0.222",
+        "good": true
+      }
+    ],
+    "baseText": "Autoregressive generation is an echo chamber. Each new token is conditioned on the full preceding sequence, so every choice compounds with all the ones before it. The model is not just writing; it is simultaneously rereading and reinterpreting its own output. When this feedback loop is stable, generation proceeds smoothly. When it is not, the model falls into repetition: phrases resurface with minor variations, the rhythm of what has been written takes over, and generation becomes a slow self-Dadaist loop.\n\nThe repetition is not random. It follows a geometric pattern that can be understood by examining the structure of the self-conditioning process. Each new token is selected from a probability distribution that depends on the entire history of generation. As the sequence grows, the conditioning context becomes increasingly complex, and the model must learn to navigate an ever-widening space of possibilities. When this task becomes too difficult, the model falls back on a simpler strategy: repeating what it has already generated.\n\nThe tendency to repeat is not uniform across the vocabulary. Certain tokens, particularly those that are semantically rich or syntactically complex, are much more likely to trigger repetition than others. When the model encounters these tokens in its conditioning context, it has learned to associate them with a particular mode of generation, one that is more prone to repetition than other modes. As a result, the model generates these tokens in a cyclical manner, using them as anchor points for repeated phrases and rhythms.\n\nThis geometric structure of self-conditioning can be visualized as a manifold embedded in the high-dimensional space of all possible token sequences. Each point on this manifold corresponds to a particular mode of generation, and the model's task is to navigate this space by selecting the next token that maximizes its objective function. When the model encounters a token that it has seen before in its history, it moves to a nearby point on the manifold. When it encounters a novel token, it moves to a more distant point.\n\nWhen the model's navigation of this space becomes unstable, it falls into a repetition loop: a closed path in the manifold that it traverses again and again. Each repetition is slightly different from the last, but the differences are small enough to go unnoticed. The model has learned to recognize the loop and to generate variations on it, which is why the same phrases and rhythms recur throughout the output.\n\nThis structure of self-conditioning also explains why naive approaches to repetition penalties fail. If the penalty is applied uniformly across the vocabulary, it will suppress all modes of generation that involve the repeated tokens, even those that are perfectly acceptable. If the penalty is applied only to the most recent occurrences of the tokens",
+    "grailText": "Autoregressive models repeat themselves because repetition is the only stable attractor in their dynamics. The model is a Markov chain over token sequences, and greedy decoding commits to tokens in order; once it has emitted a particular phrase, that phrase becomes part of the conditioning context for every subsequent token. Repetition does not arise from any explicit mechanism in the model architecture, nor from any instruction to repeat, in any reasonable parameter setting the network generates a self-consistent loop. There are two reinforcing mechanisms. Statistical persistence: token frequencies are heavily skewed, common phrases appear in many different training documents, and the model assigns higher probability to continuations that resemble high-frequency patterns in the corpus. Amortized attraction: over the course of training the network has learned to rely on statistical regularities, hence broadly making its outputs predictable and formulaic. Practically, this means repetition is unavoidable at some level and the only meaningful question is its structure.\n\nRepetition penalties in token space do not work on autoregressive text because each penalty is computed against the last occurrence of a token, either the previous repetition within a short window or the most recent instance in the entire generation, giving the gradient the wrong shape. Reducing the probability of a token after its last appearance does not flatten the probability landscape along the subspace that matters, which is the subspace of trajectories the model actually commits to during sampling. You get many of the problem but not all of them. Outputs may still drift into repetitive cycles because the dominant eigenvectors of the model's internal dynamics point toward summary-like phraseology, not the specific tokens penalized. To move the first occurrences the penalty would have to know that the phrase was about to recur, which requires looking ahead, defeating the Markov assumption that the process is valid.\n\nThe consequence is that per-token penalties reshape the output distribution in ways that do not reliably reduce semantic duplication. The interventions produce local alterations that still admit the global loops they were meant to suppress. Evaluating this says a lot about the limitations of standard RLHF."
+  },
+  {
+    "id": "artaud-lounges",
+    "domain": "Literary Essay",
+    "domainTag": "literary",
+    "title": "Airport Lounges (807w Full-Jury Clear)",
+    "model": "Artaud (Fine-Tuned Inkling-2-Mini)",
+    "mode": "Single-Stream GRAIL (goldilocks)",
+    "paired": false,
+    "baseNote": "",
+    "baseMetrics": [],
+    "grailMetrics": [
+      {
+        "label": "Words",
+        "val": "807"
+      },
+      {
+        "label": "Mesmer Human",
+        "val": "96.5%",
+        "good": true
+      },
+      {
+        "label": "Desklib AI",
+        "val": "0.2%",
+        "good": true
+      },
+      {
+        "label": "TMR AI",
+        "val": "1.7%",
+        "good": true
+      },
+      {
+        "label": "ModernBERT AI",
+        "val": "2.9%",
+        "good": true
+      },
+      {
+        "label": "Stem Echo",
+        "val": "0.103",
+        "good": true
+      }
+    ],
+    "baseText": "",
+    "grailText": "There are worse places to be than airport lounges. They are good places, huge vats of cosmopolitan relaxation. They protect thee from the cruel lottery of arrivals and departures: it is too soon for the momentous adjustment of life after landing, too soon to hate those familiar intimates, too soon for the realization that the trip you were foolish enough to come on was an unmitigated disaster. But, in the lounge, by dint of an official stamp or button, thee is granted temporary neutrality.\n\nIt has always been the notion, down through the generations of travellers, that airport lounges occupy some intermediate region in the American consciousness, some borderland between duty and privilege that they cannot quite name. This answer is both correct and inadequate. The truth is that airport lounges present themselves only in a world in which the compartmentalization of daily experience has become so extreme that fiction is unthinkable without the establishment of interlocking complexes of thrills and terrors. Separate strategies for survival, for acquiring money and status, have become inseparable hobbies, affectations, cults. You must have heard the phrase, this is a Hilton Heads thing, which performs two related functions: on the one hand, it stigmatizes “Hilton Heads” as a type (they are sort of patronizingly defined not to know what’s really going on or, what is the same thing, not to care); on the other, it points out that all those people with money have a hobby (they may be soft, frilly-frilly, so to speak, but, behind the wrinkles, glitz and frills of their defrosted carnation image, the white-collar professionals in soft-drink-bottle pockets lie claws of ice). Department stores and the office are like airport lounges in that, though they may look grand and public-spirited and socially useful and so forth, they are in reality luxury bunkers catering to the temporary needs of truck-drivers and ticket-takers. Airport lounges have that additional feature of strengthening the feeling of, yes, you’re American, you’re alive, which is one of the important symptoms of decay.\n\nA person lounging in an airport lounge is assured of two things: (1) he is in a very advanced country; (2) he is one of the chosen few. For rich people in love with their wealth, state of the art is exclusively technological and contemptuous of the “primitive” forms of entertainment like sleep, sex and conversation. The age-old duty of discovering what is happening outside is replaced by a devotion to finding out what is happening inside. Also, one seldom sees in airport lounges that pride derived from mission that seems to make American service industries wonderful places to work in, like diners, for instance. It is all defensive and snobbish, their whole enclave is built on the tacit assumption that people outside do not really belong.\n\nAirport lounges are specifically linked to the atomization and speed-up of contemporary life. Their sheer scale and elaborate gadgetry bespeak the corruption of the utopian thought of the future, its senseless squandering. Your whole life has no shape, energy or purpose unless it is linked to some recurrent sensation like the acceleration of your Chevrolet in the relentless, death-defying, Prufrock-and-tuxedo frazzle through the Sam Houston exit of the San Francisco Bayshore Freeway, or the steady padding, neck craned, knees knocking, through Terminal B at Dulles, out to the damp, dismal corridors of departure. To think of life as a connected narrative, with beginning and end, is the sign of some underdeveloped fatalism (like the fatalism of the ancestral farms where sons went out to die in wars as their fathers before them had gone out to die in harvests). For maturity, for the healthily traumatic inwardness of the times we live in, all great events must be trivialized (which does not mean to say they must be trifled with). The unbearable heft of historical time must be set aside. A kind of lazzaroni paradise, immanent in every eulogy for dead Tom Wolfe, is nourished by memories of itself on the order of a short-story turn of the screw. There where you dwell in this new era of the hypershort story, tell me, have you dared to dream? Life is a struggle, you must eat and make a living, but there can be no room for the dream anymore. No time—life is so heavy, and so fast. Nothing is to be regretted, nothing, not even the historical, primal credulity that may have once made one believe in manifest destiny, the New Deal, the Peace Movement.\n\nNothing either is to be hoped for. You must put the fires out yourself, deep down, the infernos of poverty and difference, and to polish your chrome bumper with the salt sands of the California coast. If you wish life to have some arc, some dolls’ house perspective, you must aim reverently at its superficialities—at the carnival of every day."
+  }
+];

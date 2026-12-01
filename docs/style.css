@@ -514,10 +514,12 @@ a {
 .col-grail .col-foot strong { color: var(--ink); font-weight: 600; }
 
 /* Flip Mode */
-.spread.flip-mode {
+.spread.flip-mode,
+.spread.single-pane {
   grid-template-columns: 1fr;
 }
-.spread.flip-mode .spread-col {
+.spread.flip-mode .spread-col,
+.spread.single-pane .spread-col {
   border-right: none;
   background: var(--bg);
   max-width: 68ch;

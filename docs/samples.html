@@ -62,6 +62,19 @@
     <nav class="anthology-index" id="anth-toc" aria-label="Transcript index"></nav>
 
     <div id="anth-host"></div>
+
+    <section id="artaud" style="margin-top: 64px; padding-top: 44px; border-top: 1px solid var(--rule-strong);">
+      <div class="band-head" style="margin-bottom: 24px;">
+        <h2>Fine-Tuned Model Showcase: Artaud + GRAIL</h2>
+        <p>
+          Stock RLHF checkpoints concentrate probability mass on a narrow set of stylistic patterns, driving many
+          expressions to near-zero probability before sampling begins. GRAIL on Artaud (fine-tuned from Inkling-2-Mini)
+          operates across a distribution that preserves rare syntax and vocabulary, eliminating self-echo and clearing
+          all four detectors (Desklib &lt;1%, TMR &lt;2%, ModernBERT &lt;3%, Mesmer up to 96.5% human).
+        </p>
+      </div>
+      <div id="artaud-host"></div>
+    </section>
   </main>
 
   <footer>
@@ -252,6 +265,115 @@
       });
 
       render();
+
+      var artaudHost = document.getElementById("artaud-host");
+      function renderArtaudList() {
+        artaudHost.textContent = "";
+        (window.ARTAUD_SAMPLES || []).forEach(function (s, idx) {
+          var showing = flipState[s.id] || "grail";
+          var entry = document.createElement("article");
+          entry.className = "anth-entry instrument";
+          entry.id = s.id;
+
+          var delta = document.createElement("div");
+          delta.className = "delta-strip";
+          var leftMeta = document.createElement("div");
+          var dt = document.createElement("span");
+          dt.className = "delta-title";
+          dt.textContent = "A0" + (idx + 1) + ". " + s.title;
+          var dm = document.createElement("span");
+          dm.className = "delta-model";
+          dm.textContent = s.domain + " // " + s.model;
+          leftMeta.appendChild(dt);
+          leftMeta.appendChild(dm);
+
+          var rightMeta = document.createElement("div");
+          rightMeta.className = "delta-items";
+          if (s.paired) {
+            window.renderDeltaItems(rightMeta, s.baseMetrics, s.grailMetrics);
+          } else {
+            ["Mesmer Human", "Desklib AI", "ModernBERT AI"].forEach(function (lbl) {
+              var gm = (s.grailMetrics || []).find(function (m) { return m.label === lbl; });
+              if (!gm) return;
+              var chip = document.createElement("span");
+              chip.className = "delta-chip";
+              chip.appendChild(document.createTextNode(lbl + ": "));
+              var st = document.createElement("strong");
+              if (gm.good) st.className = "is-good";
+              st.textContent = gm.val;
+              chip.appendChild(st);
+              rightMeta.appendChild(chip);
+            });
+          }
+          delta.appendChild(leftMeta);
+          delta.appendChild(rightMeta);
+          entry.appendChild(delta);
+
+          if (s.paired) {
+            var flipBar = document.createElement("div");
+            flipBar.className = "flip-bar" + (viewMode === "flip" ? " visible" : "");
+            var flipLabel = document.createElement("span");
+            flipLabel.textContent = showing === "grail"
+              ? "ACTIVE: " + s.mode
+              : "ACTIVE: " + s.baseNote;
+            var flipBtn = document.createElement("button");
+            flipBtn.type = "button";
+            flipBtn.className = "flip-trigger";
+            flipBtn.textContent = showing === "grail" ? "Flip to min_p" : "Flip to GRAIL";
+            flipBtn.addEventListener("click", function () {
+              flipState[s.id] = showing === "grail" ? "base" : "grail";
+              renderArtaudList();
+            });
+            flipBar.appendChild(flipLabel);
+            flipBar.appendChild(flipBtn);
+            entry.appendChild(flipBar);
+          }
+
+          var spread = document.createElement("div");
+          if (!s.paired) {
+            spread.className = "spread single-pane";
+          } else {
+            spread.className = "spread" + (viewMode === "flip" ? " flip-mode" : "");
+            spread.setAttribute("data-showing", showing);
+          }
+
+          function buildCol(isGrail) {
+            var col = document.createElement("div");
+            col.className = "spread-col " + (isGrail ? "col-grail" : "col-base");
+            var top = document.createElement("div");
+            var ch = document.createElement("div");
+            ch.className = "col-head";
+            var st = document.createElement("strong");
+            st.textContent = isGrail ? s.mode : s.baseNote;
+            var sideTag = document.createElement("span");
+            sideTag.textContent = isGrail ? "GRAIL" : "BASELINE";
+            ch.appendChild(st);
+            ch.appendChild(sideTag);
+            var prose = document.createElement("div");
+            prose.className = "prose";
+            window.renderProse(prose, isGrail ? s.grailText : s.baseText, spotlightTells);
+            top.appendChild(ch);
+            top.appendChild(prose);
+            var foot = document.createElement("div");
+            foot.className = "col-foot";
+            window.renderMetricsLine(foot, isGrail ? s.grailMetrics : s.baseMetrics);
+            col.appendChild(top);
+            col.appendChild(foot);
+            return col;
+          }
+
+          if (s.paired) spread.appendChild(buildCol(false));
+          spread.appendChild(buildCol(true));
+          entry.appendChild(spread);
+          artaudHost.appendChild(entry);
+        });
+      }
+
+      btnSplit.addEventListener("click", renderArtaudList);
+      btnFlip.addEventListener("click", renderArtaudList);
+      btnTells.addEventListener("click", renderArtaudList);
+      renderArtaudList();
+
       if (window.location.hash) {
         var target = document.getElementById(window.location.hash.slice(1));
         if (target) target.scrollIntoView();
