@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>10 Full Samples — GRAIL Sampler</title>
-  <meta name="description" content="Ten unedited outputs produced by unmodified Qwen3.6-35B, Gemma-4-12B-it, and Meta-Llama-3.1-8B paired side by side: min_p vs. GRAIL." />
+  <title>10 Unedited Transcripts — GRAIL Sampler</title>
+  <meta name="description" content="Ten unedited transcripts from stock Qwen3.6-35B, Gemma-4-12B-it, and Meta-Llama-3.1-8B comparing min_p against GRAIL on identical prompts and weights." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="theme.js"></script>
 </head>
 <body>
   <header class="mast">
     <div class="mast-inner">
-      <a class="wordmark" href="index.html">GRAIL<i>.</i></a>
+      <a class="wordmark" href="index.html">GRAIL <span class="ver">v0.14.0</span></a>
       <nav class="nav" aria-label="Primary">
         <a href="index.html">Overview</a>
-        <a href="samples.html" class="active">Samples</a>
+        <a href="samples.html" class="active">10 Samples</a>
         <a href="docs.html">Docs</a>
         <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
         <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
@@ -26,14 +26,13 @@
     </div>
   </header>
 
-  <main class="wrap" style="padding-top: clamp(48px, 6vw, 76px); padding-bottom: 64px;">
-    <div class="band-head" style="margin-bottom: 32px;">
-      <h2>Ten unedited <em>specimens</em>.</h2>
+  <main class="wrap" style="padding-top: 40px; padding-bottom: 56px;">
+    <div class="band-head" style="margin-bottom: 22px;">
+      <h2>10 Unedited Transcripts</h2>
       <p>
-        Ten unedited outputs produced by the unmodified public models <code>Qwen3.6-35B</code>,
-        <code>Gemma-4-12B-it</code>, and <code>Meta-Llama-3.1-8B</code>, paired side by side. For each item, the left
-        output is generated with standard <code>min_p</code> sampling, and the right output is generated with GRAIL,
-        both using identical prompts and model weights.
+        The ten unedited transcripts below (side-by-side, stock <code>Qwen3.6-35B</code>,
+        <code>Gemma-4-12B-it</code>, and <code>Meta-Llama-3.1-8B</code>) share one prompt; only the sampler differs
+        (<code>min_p</code> vs. GRAIL).
       </p>
     </div>
 
@@ -53,14 +52,14 @@
         <button class="f-btn" type="button" data-model="llama3">Llama-3.1-8B</button>
       </div>
 
-      <div class="mode-switch">
+      <div class="mode-switch" style="padding: 0;">
         <button class="mode-opt active" type="button" id="mode-split">Split</button>
         <button class="mode-opt" type="button" id="mode-flip">Flip</button>
-        <button class="mode-opt" type="button" id="mode-tells" aria-pressed="false">Spotlight Tells</button>
+        <button class="mode-opt" type="button" id="mode-tells" aria-pressed="false">Diff Tells</button>
       </div>
     </div>
 
-    <nav class="anthology-index" id="anth-toc" aria-label="Essay index"></nav>
+    <nav class="anthology-index" id="anth-toc" aria-label="Transcript index"></nav>
 
     <div id="anth-host"></div>
   </main>
@@ -68,8 +67,7 @@
   <footer>
     <div class="wrap foot-inner">
       <div class="foot-note">
-        Site prose sampled with GRAIL. All ten transcripts are verbatim outputs from unmodified public checkpoints.
-        MIT License &middot; David Torcivia.
+        GRAIL (grail-sampler v0.14.0) // Verbatim outputs from unmodified public checkpoints // MIT License
       </div>
       <div class="foot-links">
         <a href="index.html">Overview</a>
@@ -122,8 +120,8 @@
         listHost.textContent = "";
         if (!visible.length) {
           var empty = document.createElement("p");
-          empty.className = "hero-prose";
-          empty.textContent = "No specimens match that domain and model combination.";
+          empty.className = "hero-summary";
+          empty.textContent = "No transcripts match that domain and model filter.";
           listHost.appendChild(empty);
           return;
         }
@@ -132,26 +130,35 @@
           var showing = flipState[s.id] || "grail";
 
           var entry = document.createElement("article");
-          entry.className = "anth-entry specimen-stage";
+          entry.className = "anth-entry instrument";
           entry.id = s.id;
 
-          var meta = document.createElement("div");
-          meta.className = "specimen-meta";
-          var h3 = document.createElement("h3");
-          h3.textContent = (idx < 9 ? "0" : "") + (idx + 1) + ". " + s.title;
-          var sub = document.createElement("div");
-          sub.className = "spec-sub";
-          sub.textContent = s.domain + "  ·  " + s.model;
-          meta.appendChild(h3);
-          meta.appendChild(sub);
-          entry.appendChild(meta);
+          var delta = document.createElement("div");
+          delta.className = "delta-strip";
+          var leftMeta = document.createElement("div");
+          var dt = document.createElement("span");
+          dt.className = "delta-title";
+          dt.textContent = (idx < 9 ? "0" : "") + (idx + 1) + ". " + s.title;
+          var dm = document.createElement("span");
+          dm.className = "delta-model";
+          dm.textContent = s.domain + " // " + s.model;
+          leftMeta.appendChild(dt);
+          leftMeta.appendChild(dm);
+
+          var rightMeta = document.createElement("div");
+          rightMeta.className = "delta-items";
+          window.renderDeltaItems(rightMeta, s.baseMetrics, s.grailMetrics);
+
+          delta.appendChild(leftMeta);
+          delta.appendChild(rightMeta);
+          entry.appendChild(delta);
 
           var flipBar = document.createElement("div");
           flipBar.className = "flip-bar" + (viewMode === "flip" ? " visible" : "");
           var flipLabel = document.createElement("span");
           flipLabel.textContent = showing === "grail"
-            ? "Showing: " + s.mode
-            : "Showing: " + s.baseNote;
+            ? "ACTIVE: " + s.mode
+            : "ACTIVE: " + s.baseNote;
           var flipBtn = document.createElement("button");
           flipBtn.type = "button";
           flipBtn.className = "flip-trigger";
@@ -178,7 +185,7 @@
             var st = document.createElement("strong");
             st.textContent = isGrail ? s.mode : s.baseNote;
             var sideTag = document.createElement("span");
-            sideTag.textContent = isGrail ? "GRAIL" : "Baseline";
+            sideTag.textContent = isGrail ? "GRAIL" : "BASELINE";
             ch.appendChild(st);
             ch.appendChild(sideTag);
 

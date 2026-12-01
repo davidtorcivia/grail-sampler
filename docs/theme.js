@@ -92,14 +92,36 @@
   window.renderMetricsLine = function (el, metrics) {
     el.textContent = "";
     (metrics || []).forEach(function (m, idx) {
-      if (idx > 0) el.appendChild(document.createTextNode("  ·  "));
+      if (idx > 0) el.appendChild(document.createTextNode("  |  "));
       if (m.good) {
         var st = document.createElement("strong");
-        st.textContent = m.val + " " + m.label;
+        st.textContent = m.label + " " + m.val;
         el.appendChild(st);
       } else {
-        el.appendChild(document.createTextNode(m.val + " " + m.label));
+        el.appendChild(document.createTextNode(m.label + " " + m.val));
       }
+    });
+  };
+
+  window.renderDeltaItems = function (el, baseMetrics, grailMetrics) {
+    el.textContent = "";
+    var baseMap = {};
+    (baseMetrics || []).forEach(function (m) { baseMap[m.label] = m.val; });
+    var wanted = ["Mesmer Human", "Desklib AI", "ModernBERT AI", "Stem Echo"];
+    var shown = 0;
+    wanted.forEach(function (lbl) {
+      if (shown >= 3) return;
+      var gm = (grailMetrics || []).find(function (m) { return m.label === lbl; });
+      if (!gm || !baseMap[lbl] || baseMap[lbl] === gm.val) return;
+      var chip = document.createElement("span");
+      chip.className = "delta-chip";
+      chip.appendChild(document.createTextNode(lbl + ": " + baseMap[lbl] + " \u2192 "));
+      var st = document.createElement("strong");
+      if (gm.good) st.className = "is-good";
+      st.textContent = gm.val;
+      chip.appendChild(st);
+      el.appendChild(chip);
+      shown++;
     });
   };
 })();

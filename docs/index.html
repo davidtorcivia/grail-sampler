@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GRAIL — Geometric Logit-Space Sampler</title>
-  <meta name="description" content="Standard samplers flatten prose. GRAIL fixes this in logit space at 99.3% of native min_p speed on unmodified open weights." />
+  <title>GRAIL — Logit-Space Sampler for Open-Weight LLMs</title>
+  <meta name="description" content="Chat-tuned models collapse the >5-nat probability tail 50x-107x in their final layers. GRAIL restores word-boundary tails in logit space at 0.18 ms/tok overhead." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="theme.js"></script>
 </head>
 <body>
   <header class="mast">
     <div class="mast-inner">
-      <a class="wordmark" href="index.html">GRAIL<i>.</i></a>
+      <a class="wordmark" href="index.html">GRAIL <span class="ver">v0.14.0</span></a>
       <nav class="nav" aria-label="Primary">
         <a href="index.html" class="active">Overview</a>
-        <a href="samples.html">Samples</a>
+        <a href="samples.html">10 Samples</a>
         <a href="docs.html">Docs</a>
         <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
         <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
@@ -29,36 +29,51 @@
   <main>
     <section class="hero">
       <div class="wrap">
-        <h1 class="hero-display">Standard samplers flatten prose. <em>GRAIL</em> gives it back.</h1>
-        <div class="hero-split">
+        <div class="hero-grid">
           <div>
-            <p class="hero-prose">
-              Standard samplers flatten prose. They force rich writing into safe, mediocre words and make models
-              repeat themselves. GRAIL fixes this in logit space, keeping language alive and varied, at 99.3% of
-              native <code>min_p</code> speed on unmodified open weights.
+            <h1 class="hero-title">Restoring rare-word tails clipped by alignment and min_p</h1>
+            <p class="hero-summary">
+              Chat-tuned models collapse the &gt;5-nat probability tail by 50x–107x in their final layers, and
+              <code>min_p</code>/<code>top_p</code> then truncate whatever survives. GRAIL separates mid-word spelling
+              from word-start selection, constrains repetition within a Fisher–Rao KL ball, and adds 0.18 ms/tok
+              (99.3% of native <code>min_p</code> throughput) on unmodified open weights.
             </p>
             <div class="hero-actions">
-              <a class="link-primary" href="samples.html">Read 10 Full Samples &rarr;</a>
-              <a class="link-underline" href="docs.html">Documentation</a>
-              <a class="link-underline" href="https://github.com/davidtorcivia/grail-sampler/blob/main/paper/grail_paper.md">Paper</a>
+              <a class="btn-solid" href="samples.html">Inspect 10 Full Transcripts</a>
+              <a class="btn-line" href="docs.html">API &amp; Integration Docs</a>
+              <a class="btn-line" href="https://github.com/davidtorcivia/grail-sampler/blob/main/paper/grail_paper.md">Paper</a>
             </div>
           </div>
 
-          <div class="cmd-desk">
-            <div class="cmd-tabs" role="tablist" aria-label="Install commands">
-              <button class="cmd-tab active" type="button" role="tab" aria-selected="true" data-inst="torch">PyTorch / HF</button>
-              <button class="cmd-tab" type="button" role="tab" aria-selected="false" data-inst="mlx">Apple MLX</button>
-              <button class="cmd-tab" type="button" role="tab" aria-selected="false" data-inst="cli">CLI Demo</button>
+          <div class="cmd-panel">
+            <div class="cmd-head">
+              <div class="cmd-tabs" role="tablist" aria-label="Install commands">
+                <button class="cmd-tab active" type="button" role="tab" aria-selected="true" data-inst="torch">PyTorch / HF</button>
+                <button class="cmd-tab" type="button" role="tab" aria-selected="false" data-inst="mlx">Apple MLX</button>
+                <button class="cmd-tab" type="button" role="tab" aria-selected="false" data-inst="cli">CLI Demo</button>
+              </div>
             </div>
             <div class="cmd-bar">
               <button class="copy-btn" type="button" id="install-copy">Copy</button>
               <pre id="install-code">pip install "grail-sampler[torch]"</pre>
             </div>
-            <div class="hero-telemetry">
-              <span><strong>99.3%</strong> native <code>min_p</code> speed</span>
-              <span><strong>10W–2L</strong> blind A/B (Qwen3.6)</span>
-              <span><strong>63/80</strong> QA parity</span>
-              <span><strong>v0.14.0</strong> MIT</span>
+            <div class="telemetry-bar">
+              <div class="tel-cell">
+                <div class="tel-val">0.18 ms/tok</div>
+                <div class="tel-key">MLX overhead (99.3%)</div>
+              </div>
+              <div class="tel-cell">
+                <div class="tel-val">10W–2L</div>
+                <div class="tel-key">Blind A/B (Qwen3.6)</div>
+              </div>
+              <div class="tel-cell">
+                <div class="tel-val">63 / 80</div>
+                <div class="tel-key">QA parity vs min_p</div>
+              </div>
+              <div class="tel-cell">
+                <div class="tel-val">1 dep</div>
+                <div class="tel-key">numpy only (MIT)</div>
+              </div>
             </div>
           </div>
         </div>
@@ -68,27 +83,28 @@
     <section class="band" id="specimens">
       <div class="wrap">
         <div class="band-head">
-          <h2>Read the <em>difference</em>.</h2>
+          <h2>Unedited Side-by-Side Transcripts</h2>
           <p>
-            Ten unedited outputs produced by the unmodified public models <code>Qwen3.6-35B</code>,
-            <code>Gemma-4-12B-it</code>, and <code>Meta-Llama-3.1-8B</code>, paired side by side. Left is standard
-            <code>min_p</code>; right is GRAIL on identical prompts and weights.
+            The ten unedited transcripts below (side-by-side, stock <code>Qwen3.6-35B</code>,
+            <code>Gemma-4-12B-it</code>, and <code>Meta-Llama-3.1-8B</code>) share one prompt; only the sampler
+            differs (<code>min_p</code> vs. GRAIL).
           </p>
         </div>
 
-        <div class="specimen-toolbar">
-          <div class="specimen-list" id="featured-tabs" role="tablist" aria-label="Featured essays"></div>
-          <div class="mode-switch">
-            <button class="mode-opt active" type="button" id="mode-split">Split</button>
-            <button class="mode-opt" type="button" id="mode-flip">Flip [Space]</button>
-            <button class="mode-opt" type="button" id="mode-tells" aria-pressed="false">Spotlight Tells</button>
+        <div class="instrument">
+          <div class="inst-top">
+            <div class="specimen-list" id="featured-tabs" role="tablist" aria-label="Featured transcripts"></div>
+            <div class="mode-switch">
+              <button class="mode-opt active" type="button" id="mode-split">Split</button>
+              <button class="mode-opt" type="button" id="mode-flip">Flip [Space]</button>
+              <button class="mode-opt" type="button" id="mode-tells" aria-pressed="false">Diff Tells</button>
+            </div>
           </div>
+          <div id="featured-stage"></div>
         </div>
 
-        <div class="specimen-stage" id="featured-stage"></div>
-
-        <div class="hero-actions" style="margin-top: 24px;">
-          <a class="link-underline" href="samples.html">Open the complete 10-essay anthology (Qwen3.6, Gemma-4, Llama-3.1) &rarr;</a>
+        <div class="hero-actions" style="margin-top: 18px;">
+          <a class="engine-link" href="samples.html">Open all 10 full transcripts (Qwen3.6, Gemma-4, Llama-3.1) &rarr;</a>
         </div>
       </div>
     </section>
@@ -96,38 +112,41 @@
     <section class="band" id="mechanism">
       <div class="wrap">
         <div class="band-head">
-          <h2>Five interventions in <em>logit space</em>.</h2>
+          <h2>Logit-Space Pipeline</h2>
           <p>
-            No weight edits, no fine-tuning, and no post-hoc rewriting. Every intervention acts directly on the
-            next-token distribution before sampling.
+            Five stateful transforms executed between the final linear projection and the multinomial draw. Zero weight
+            edits.
           </p>
         </div>
 
-        <div class="ruled-index">
-          <div class="ruled-row">
-            <div class="ruled-num">01</div>
-            <h3 class="ruled-title">Subword vs. Word-Boundary Split</h3>
-            <p class="ruled-body">
+        <div class="spec-sheet">
+          <div class="spec-row">
+            <div class="spec-num">01</div>
+            <h3 class="spec-name">Subword vs. Word-Boundary Split</h3>
+            <div class="spec-param">min_p=0.02, T=0.72 | floor=9.5 nats</div>
+            <p class="spec-body">
               Mid-word continuations are clamped tight (<code>min_p=0.02, T=0.72</code>), so spelling stays intact,
               while word-start positions keep a <code>9.5</code>-nat tail floor, so rare specific vocabulary remains
               reachable. The asymmetry is deliberate: strictness inside the word, breadth at the boundary.
             </p>
           </div>
 
-          <div class="ruled-row">
-            <div class="ruled-num">02</div>
-            <h3 class="ruled-title">Fisher-Rao KL Anti-Echo</h3>
-            <p class="ruled-body">
+          <div class="spec-row">
+            <div class="spec-num">02</div>
+            <h3 class="spec-name">Fisher–Rao KL Anti-Echo</h3>
+            <div class="spec-param">KL &le; 0.24 | 5-char stem + JL-128</div>
+            <p class="spec-body">
               GRAIL maintains running counts across recent tokens, 5-character stems, sentence-opener classes, and
               dual-timescale embedding repulsion, all inside a Fisher-Rao KL trust region orthogonal to the prompt, so
               long-horizon vocabulary echoes decay rather than amplify.
             </p>
           </div>
 
-          <div class="ruled-row">
-            <div class="ruled-num">03</div>
-            <h3 class="ruled-title">Rolling Surprisal Thermostat</h3>
-            <p class="ruled-body">
+          <div class="spec-row">
+            <div class="spec-num">03</div>
+            <h3 class="spec-name">Rolling Surprisal Thermostat</h3>
+            <div class="spec-param">window=64t | [2.15, 2.68] nats</div>
+            <p class="spec-body">
               GRAIL's rolling 64-token surprisal thermostat gently raises temperature during flat, predictable stretches
               (below <code>2.15</code> nats per token) and cools noisy stretches (above <code>2.68</code> nats) to keep
               long essays steady. The 64-token window makes feedback controllable without reacting to single-token
@@ -135,20 +154,22 @@
             </p>
           </div>
 
-          <div class="ruled-row">
-            <div class="ruled-num">04</div>
-            <h3 class="ruled-title">Structural Habit Damping</h3>
-            <p class="ruled-body">
+          <div class="spec-row">
+            <div class="spec-num">04</div>
+            <h3 class="spec-name">Structural Habit Damping</h3>
+            <div class="spec-param">cooldown=28t | quote-exempt</div>
+            <p class="spec-body">
               Contrastive antithesis pivots, repeated colons, semicolons, and em-dashes, stock discourse openers,
               non-prompt nominalizations outside quotes, and early EOS or blog-byline openers are damped directly on
               word starts without touching quoted speech.
             </p>
           </div>
 
-          <div class="ruled-row">
-            <div class="ruled-num">05</div>
-            <h3 class="ruled-title">Contrastive &amp; Tiny-Draft SC</h3>
-            <p class="ruled-body">
+          <div class="spec-row">
+            <div class="spec-num">05</div>
+            <h3 class="spec-name">Contrastive &amp; Tiny-Draft SC</h3>
+            <div class="spec-param">alpha=0.85 | boost_min_p=0.015</div>
+            <p class="spec-body">
               <code>GRAIL-SC</code> subtracts an aligned chat/textbook stream gated by Jensen-Shannon divergence, then
               applies an asymmetric plausibility gate (<code>boost_min_p=0.015</code>) so positive boosts only land on
               tokens the model actually finds plausible. Pairing a 35B target with a 0.6B zero-sync sparse drafter runs
@@ -157,31 +178,33 @@
           </div>
         </div>
 
-        <div class="plate-controls" role="tablist" aria-label="Diagnostic figures">
-          <button class="plate-tab active" type="button" data-plate="0">01 Pipeline</button>
-          <button class="plate-tab" type="button" data-plate="1">02 Layer Tail Collapse</button>
-          <button class="plate-tab" type="button" data-plate="2">03 9-Sampler Head-to-Head</button>
-          <button class="plate-tab" type="button" data-plate="3">04 Speed &amp; Memory</button>
-          <button class="plate-tab" type="button" data-plate="4">05 Component Ablation</button>
+        <div class="plate-box">
+          <div class="plate-controls" role="tablist" aria-label="Diagnostic figures">
+            <button class="plate-tab active" type="button" data-plate="0">01 Pipeline</button>
+            <button class="plate-tab" type="button" data-plate="1">02 Layer Tail Collapse</button>
+            <button class="plate-tab" type="button" data-plate="2">03 9-Sampler Head-to-Head</button>
+            <button class="plate-tab" type="button" data-plate="3">04 Speed &amp; Memory</button>
+            <button class="plate-tab" type="button" data-plate="4">05 Component Ablation</button>
+          </div>
+          <div class="plate-frame">
+            <img id="plate-img" src="assets/tail_split_architecture.svg" alt="GRAIL and GRAIL-SC logit pipeline architecture" />
+          </div>
+          <p class="plate-caption" id="plate-cap">
+            FIG 01 // Single-stream GRAIL and dual-stream GRAIL-SC pipeline: strict intra-word clamping separates spelling
+            integrity from Fisher-Rao bounded word-boundary selection.
+          </p>
         </div>
-        <div class="plate-frame">
-          <img id="plate-img" src="assets/tail_split_architecture.svg" alt="GRAIL and GRAIL-SC logit pipeline architecture" />
-        </div>
-        <p class="plate-caption" id="plate-cap">
-          Single-stream GRAIL and dual-stream GRAIL-SC pipeline: strict intra-word clamping separates spelling integrity
-          from Fisher-Rao bounded word-boundary selection.
-        </p>
       </div>
     </section>
 
-    <section class="band-obsidian" id="benchmarks">
+    <section class="band-console" id="benchmarks">
       <div class="wrap">
         <div class="band-head">
-          <h2>Measured on <em>unmodified</em> weights.</h2>
+          <h2>Empirical Benchmarks</h2>
           <p>
-            Evaluated across stock <code>Qwen3.6-35B-A3B</code>, <code>Gemma-4-12B-it</code>, and
-            <code>Meta-Llama-3.1-8B-Instruct</code> on four independent detectors, cross-family blind judges, 3-seed
-            runs, and an 80-question verifiable QA harness.
+            Unmodified <code>Qwen3.6-35B-A3B</code>, <code>Gemma-4-12B-it</code>, and
+            <code>Meta-Llama-3.1-8B-Instruct</code> across four independent detectors, blind cross-family judges,
+            3-seed runs, and an 80-question verifiable QA harness.
           </p>
         </div>
 
@@ -551,13 +574,14 @@
         </div>
 
         <div class="limits-block">
-          <h3>The Support-Collapse Boundary</h3>
+          <h3>SUPPORT-COLLAPSE BOUNDARY</h3>
           <p>
-            Support reweighting is limited to the renormalized probabilities already present in the model's output
-            distribution. Sampling in logit space cannot conjure probability mass for token sequences whose probability
-            was driven to zero during training. On chat-turn checkpoints, GRAIL improves readability, repetition, and
-            blind preference, while the underlying model's expressive habits remain bounded by what the base weights
-            learned.
+            Sampling in logit space lets you reweight probability mass that already exists within the model's output
+            distribution, but it cannot create probability mass where the training process drove it to zero. A
+            paraphrase is always a point within the support of the model's distribution; when the model has effectively
+            assigned zero probability to that region of text space, no amount of reweighting will bring it back. On
+            chat-turn checkpoints GRAIL improves readability, reduces repetition, and wins blind preference tests,
+            while leaving weight-level behavior bounded by what the base model learned.
           </p>
         </div>
       </div>
@@ -566,10 +590,11 @@
     <section class="band" id="integrations">
       <div class="wrap">
         <div class="band-head">
-          <h2>Drops into your <em>runtime</em>.</h2>
+          <h2>Runtime Integrations</h2>
           <p>
-            The core has one runtime dependency: <code>numpy</code>. PyTorch and MLX load lazily on first use, so the
-            library imports cleanly with either backend.
+            It depends only on <code>numpy</code>. PyTorch or MLX are lazy-loaded inside the sampler and remain
+            unimported unless actually used. <code>grail-sampler</code> drops into HuggingFace Transformers, MLX, vLLM,
+            llama.cpp (native C++17), oMLX, and SGLang without truncation at the downstream boundary.
           </p>
         </div>
 
@@ -601,7 +626,7 @@
           </div>
           <div class="engine-row">
             <div class="engine-name">CLI (<code>grail-demo</code>)</div>
-            <div class="engine-desc">Side-by-side <code>min_p</code> vs. GRAIL runs on any local or HuggingFace model across MLX and PyTorch.</div>
+            <div class="engine-desc">Side-by-side <code>min_p</code> vs. GRAIL runs on any local or HuggingFace checkpoint across MLX and PyTorch.</div>
             <a class="engine-link" href="docs.html#cli">docs.html#cli &rarr;</a>
           </div>
         </div>
@@ -612,11 +637,10 @@
   <footer>
     <div class="wrap foot-inner">
       <div class="foot-note">
-        Site prose sampled with GRAIL. All specimen transcripts come verbatim from unmodified public weights
-        (Qwen3.6-35B, Gemma-4-12B-it, Meta-Llama-3.1-8B). MIT License &middot; David Torcivia.
+        GRAIL (grail-sampler v0.14.0) // Site prose sampled with GRAIL // MIT License // David Torcivia
       </div>
       <div class="foot-links">
-        <a href="samples.html">Samples</a>
+        <a href="samples.html">10 Samples</a>
         <a href="docs.html">Docs</a>
         <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
         <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
@@ -627,7 +651,6 @@
   <script src="samples.js"></script>
   <script>
     (function () {
-      // ── Hero Command Desk ──
       var INSTALL_SNIPPETS = {
         torch: 'pip install "grail-sampler[torch]"',
         mlx: 'pip install "grail-sampler[mlx]"',
@@ -651,11 +674,11 @@
         window.copyText(copyBtn, INSTALL_SNIPPETS[curInst]);
       });
 
-      // ── Featured Specimen Desk (Split / Flip [Space] / Spotlight Tells) ──
+      // Specimen Comparator
       var featured = (window.GRAIL_SAMPLES || []).filter(function (s) { return s.featured; });
       var activeIdx = 0;
-      var viewMode = "split"; // "split" | "flip"
-      var flipSide = "grail"; // "grail" | "base"
+      var viewMode = "split";
+      var flipSide = "grail";
       var spotlightTells = false;
 
       var tabsHost = document.getElementById("featured-tabs");
@@ -672,7 +695,7 @@
           b.className = "spec-btn" + (idx === activeIdx ? " active" : "");
           b.setAttribute("role", "tab");
           b.setAttribute("aria-selected", idx === activeIdx ? "true" : "false");
-          b.textContent = s.title.split("(")[0].trim();
+          b.textContent = "0" + (idx + 1) + "  " + s.title.split("(")[0].trim();
           b.addEventListener("click", function () {
             activeIdx = idx;
             renderStage();
@@ -684,28 +707,37 @@
         if (!cur) return;
         stageHost.textContent = "";
 
-        var meta = document.createElement("div");
-        meta.className = "specimen-meta";
-        var h3 = document.createElement("h3");
-        h3.textContent = cur.title;
-        var sub = document.createElement("div");
-        sub.className = "spec-sub";
-        sub.appendChild(document.createTextNode(cur.model + "  ·  "));
+        var delta = document.createElement("div");
+        delta.className = "delta-strip";
+        var leftMeta = document.createElement("div");
+        var dt = document.createElement("span");
+        dt.className = "delta-title";
+        dt.textContent = cur.title;
+        var dm = document.createElement("span");
+        dm.className = "delta-model";
+        dm.textContent = cur.model;
+        leftMeta.appendChild(dt);
+        leftMeta.appendChild(dm);
+
+        var rightMeta = document.createElement("div");
+        rightMeta.className = "delta-items";
+        window.renderDeltaItems(rightMeta, cur.baseMetrics, cur.grailMetrics);
         var perm = document.createElement("a");
-        perm.className = "engine-link";
+        perm.className = "delta-perm";
         perm.href = "samples.html#" + cur.id;
         perm.textContent = "Permalink →";
-        sub.appendChild(perm);
-        meta.appendChild(h3);
-        meta.appendChild(sub);
-        stageHost.appendChild(meta);
+        rightMeta.appendChild(perm);
+
+        delta.appendChild(leftMeta);
+        delta.appendChild(rightMeta);
+        stageHost.appendChild(delta);
 
         var flipBar = document.createElement("div");
         flipBar.className = "flip-bar" + (viewMode === "flip" ? " visible" : "");
         var flipLabel = document.createElement("span");
         flipLabel.textContent = flipSide === "grail"
-          ? "Showing: " + cur.mode
-          : "Showing: " + cur.baseNote;
+          ? "ACTIVE: " + cur.mode
+          : "ACTIVE: " + cur.baseNote;
         var flipBtn = document.createElement("button");
         flipBtn.type = "button";
         flipBtn.className = "flip-trigger";
@@ -732,7 +764,7 @@
           var st = document.createElement("strong");
           st.textContent = isGrail ? cur.mode : cur.baseNote;
           var sideTag = document.createElement("span");
-          sideTag.textContent = isGrail ? "GRAIL" : "Baseline";
+          sideTag.textContent = isGrail ? "GRAIL" : "BASELINE";
           ch.appendChild(st);
           ch.appendChild(sideTag);
 
@@ -781,42 +813,43 @@
       });
 
       document.addEventListener("keydown", function (e) {
-        if (viewMode !== "flip" || e.code !== "Space") return;
         var tag = (document.activeElement && document.activeElement.tagName) || "";
-        if (tag === "BUTTON" || tag === "A" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-        e.preventDefault();
-        flipSide = flipSide === "grail" ? "base" : "grail";
-        renderStage();
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (viewMode === "flip" && e.code === "Space" && tag !== "BUTTON" && tag !== "A") {
+          e.preventDefault();
+          flipSide = flipSide === "grail" ? "base" : "grail";
+          renderStage();
+        }
       });
 
       renderStage();
 
-      // ── Interactive Diagnostic Figure Plate ──
+      // Plotter Plate Switcher
       var PLATES = [
         {
           src: "assets/tail_split_architecture.svg",
           alt: "GRAIL and GRAIL-SC logit pipeline architecture",
-          cap: "Single-stream GRAIL and dual-stream GRAIL-SC pipeline: strict intra-word clamping separates spelling integrity from Fisher-Rao bounded word-boundary selection."
+          cap: "FIG 01 // Single-stream GRAIL and dual-stream GRAIL-SC pipeline: strict intra-word clamping separates spelling integrity from Fisher-Rao bounded word-boundary selection."
         },
         {
           src: "assets/layer_collapse_and_surprisal_wave.svg",
           alt: "Final-layer chat tail collapse and clause-start surprisal wave",
-          cap: "Logit-lens probes show chat templates holding rich lexical entropy through 90–98% of depth before collapsing the >5-nat rare-word tail 50×–107× in the final layers."
+          cap: "FIG 02 // Logit-lens probes show chat templates holding rich lexical entropy through 90–98% of depth before collapsing the >5-nat rare-word tail 50×–107× in the final layers."
         },
         {
           src: "assets/baseline_head_to_head.svg",
           alt: "9-sampler head-to-head comparison on unmodified Qwen3.6-35B-A3B",
-          cap: "Head-to-head comparison against published samplers (min_p, top_p, DRY, Typical, XTC, Eta) on identical unmodified Qwen3.6-35B-A3B weights."
+          cap: "FIG 03 // Head-to-head comparison against published samplers (min_p, top_p, DRY, Typical, XTC, Eta) on identical unmodified Qwen3.6-35B-A3B weights."
         },
         {
           src: "assets/v07_speed_and_memory.svg",
           alt: "Throughput and memory comparison on Apple Silicon MLX",
-          cap: "Single-sync GPU execution with 128-dim FP16 semantic tables (63.6 MB for a 248k vocabulary) and Top-K-First dynamic masking."
+          cap: "FIG 04 // Single-sync GPU execution with 128-dim FP16 semantic tables (63.6 MB for a 248k vocabulary) and Top-K-First dynamic masking."
         },
         {
           src: "assets/leave_one_out_ablation.svg",
           alt: "Leave-one-out ablation across GRAIL mechanisms",
-          cap: "Leave-one-out ablation isolating each mechanism's contribution to rare-word tail restoration, stem anti-echo, and detector clearance."
+          cap: "FIG 05 // Leave-one-out ablation isolating each mechanism's contribution to rare-word tail restoration, stem anti-echo, and detector clearance."
         }
       ];
       var plateImg = document.getElementById("plate-img");
@@ -835,7 +868,7 @@
         });
       });
 
-      // ── Obsidian Benchmark Tabs ──
+      // Benchmark Tabs
       document.querySelectorAll(".bench-tab").forEach(function (tab) {
         tab.addEventListener("click", function () {
           var target = tab.getAttribute("data-bench");

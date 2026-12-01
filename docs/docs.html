@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Documentation — GRAIL Sampler</title>
+  <title>Documentation &amp; API Reference — GRAIL Sampler</title>
   <meta name="description" content="Installation, CLI, PyTorch/HuggingFace, Apple Silicon MLX, C++17 llama.cpp, vLLM, presets, and API reference for grail-sampler." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="theme.js"></script>
 </head>
 <body>
   <header class="mast">
     <div class="mast-inner">
-      <a class="wordmark" href="index.html">GRAIL<i>.</i></a>
+      <a class="wordmark" href="index.html">GRAIL <span class="ver">v0.14.0</span></a>
       <nav class="nav" aria-label="Primary">
         <a href="index.html">Overview</a>
-        <a href="samples.html">Samples</a>
+        <a href="samples.html">10 Samples</a>
         <a href="docs.html" class="active">Docs</a>
         <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
         <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
@@ -45,10 +45,10 @@
         <section id="install">
           <h1>Documentation &amp; API Reference</h1>
           <p>
-            The core has one runtime dependency: <code>numpy</code>. PyTorch and MLX load lazily on first use, so the
-            library imports cleanly with either backend. Drop it into HuggingFace, MLX, vLLM, llama.cpp, oMLX, or SGLang
-            with downstream tail clipping disabled (<code>temperature=1.0, top_p=1.0, top_k=0, min_p=0.0,
-            repeat_penalty=1.0</code>).
+            It depends only on <code>numpy</code>. PyTorch or MLX are lazy-loaded inside the sampler and remain
+            unimported unless actually used. <code>grail-sampler</code> drops into HuggingFace Transformers, MLX, vLLM,
+            llama.cpp (native C++17), oMLX, and SGLang without truncation at the downstream boundary
+            (<code>temperature=1.0, top_p=1.0, top_k=0, min_p=0.0, repeat_penalty=1.0</code>).
           </p>
           <div class="code-wrap">
             <pre class="code"><code># PyTorch / HuggingFace / vLLM / llama-cpp-python / SGLang
@@ -61,8 +61,8 @@ pip install "grail-sampler[mlx]"
 pip install "grail-sampler[all]"</code></pre>
           </div>
           <p>
-            <strong>Rule across every engine:</strong> Always turn off downstream truncation so the serving engine does
-            not re-clip GRAIL's word-boundary tail after GRAIL has shaped the logits.
+            <strong>Downstream rule:</strong> Always disable downstream truncation so the inference engine does not
+            re-clip GRAIL's word-boundary tail after logit shaping.
           </p>
         </section>
 
@@ -295,12 +295,12 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
           <h2>Inference Engine Adapters</h2>
           <p>All engine adapters are tested in <code>tests/test_examples.py</code>.</p>
           <ul>
-            <li><strong>Native C++17 <code>llama.cpp</code>:</strong> <a class="link-underline" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/llamacpp_grail_sampler.hpp"><code>examples/llamacpp_grail_sampler.hpp</code></a> — standalone header implementing <code>llama_sampler_init_grail(vocab, params)</code> (subword-split, Fisher-Rao KL-bounded stem anti-echo, Goldilocks thermostat, antithesis/em-dash/colon guards, EOS/byline guards). Compiles with zero warnings under <code>clang++ -std=c++17 -Wall -Wextra -Werror</code> against upstream <code>llama.h</code>.</li>
-            <li><strong><code>llama-cpp-python</code>:</strong> <a class="link-underline" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/llamacpp_integration.py"><code>examples/llamacpp_integration.py</code></a></li>
-            <li><strong>vLLM (V0 &amp; V1):</strong> <a class="link-underline" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/vllm_integration.py"><code>examples/vllm_integration.py</code></a></li>
-            <li><strong>oMLX:</strong> <a class="link-underline" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/omlx_integration.py"><code>examples/omlx_integration.py</code></a></li>
-            <li><strong>SGLang:</strong> <a class="link-underline" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/sglang_integration.py"><code>examples/sglang_integration.py</code></a></li>
-            <li><strong>Throughput Benchmark Harness:</strong> <a class="link-underline" href="https://github.com/davidtorcivia/grail-sampler/blob/main/scripts/benchmark_throughput.py"><code>scripts/benchmark_throughput.py</code></a> — run <code>python scripts/benchmark_throughput.py --backend torch --vocab 151936</code> on CUDA, MPS, or CPU.</li>
+            <li><strong>Native C++17 <code>llama.cpp</code>:</strong> <a class="engine-link" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/llamacpp_grail_sampler.hpp"><code>examples/llamacpp_grail_sampler.hpp</code></a> — standalone header implementing <code>llama_sampler_init_grail(vocab, params)</code> (subword-split, Fisher-Rao KL-bounded stem anti-echo, Goldilocks thermostat, antithesis/em-dash/colon guards, EOS/byline guards). Compiles with zero warnings under <code>clang++ -std=c++17 -Wall -Wextra -Werror</code> against upstream <code>llama.h</code>.</li>
+            <li><strong><code>llama-cpp-python</code>:</strong> <a class="engine-link" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/llamacpp_integration.py"><code>examples/llamacpp_integration.py</code></a></li>
+            <li><strong>vLLM (V0 &amp; V1):</strong> <a class="engine-link" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/vllm_integration.py"><code>examples/vllm_integration.py</code></a></li>
+            <li><strong>oMLX:</strong> <a class="engine-link" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/omlx_integration.py"><code>examples/omlx_integration.py</code></a></li>
+            <li><strong>SGLang:</strong> <a class="engine-link" href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/sglang_integration.py"><code>examples/sglang_integration.py</code></a></li>
+            <li><strong>Throughput Benchmark Harness:</strong> <a class="engine-link" href="https://github.com/davidtorcivia/grail-sampler/blob/main/scripts/benchmark_throughput.py"><code>scripts/benchmark_throughput.py</code></a> — run <code>python scripts/benchmark_throughput.py --backend torch --vocab 151936</code> on CUDA, MPS, or CPU.</li>
           </ul>
         </section>
 
@@ -308,9 +308,9 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
           <h2>Model-Family Guide &amp; Known Limits</h2>
           <ol>
             <li><strong>Match contrastive framing to checkpoint family:</strong> Base-capable instruct checkpoints (<code>Qwen3.6</code>, <code>Qwen3</code>) work best with <code>build_cross_frame_prompts(..., neg_style="chat_textbook")</code> and Tiny-Draft Sparse Contrast. Strictly chat-turn checkpoints (<code>Gemma-4-12B-it</code>, <code>Meta-Llama-3.1-8B-Instruct</code>) perform best inside their native chat turn via <code>build_inturn_contrast_prompts()</code>.</li>
-            <li><strong>Skip negative "don't write X" prompt rules:</strong> Instructing a model not to write <em>"is not X; it is Y"</em> puts that pattern directly into attention. Describe the desired register positively instead.</li>
+            <li><strong>Skip negative "don't write X" prompt rules:</strong> Instructing a model not to write "is not X; it is Y" puts that pattern directly into attention. Describe the desired register positively instead.</li>
             <li><strong>Avoid binary "X vs. Y" titles for open exposition:</strong> Adversarial titles push models into repetitive contrastive pivots.</li>
-            <li><strong>Support-collapse boundary:</strong> Support reweighting is limited to the renormalized probabilities already present in the model's output distribution. Sampling in logit space cannot conjure probability mass for token sequences whose probability was driven to zero during training. On chat-turn checkpoints, GRAIL improves readability, repetition, and blind preference, while the underlying model's expressive habits remain bounded by what the base weights learned.</li>
+            <li><strong>Support-collapse boundary:</strong> Sampling in logit space lets you reweight probability mass that already exists within the model's output distribution, but it cannot create probability mass where the training process drove it to zero. A paraphrase is always a point within the support of the model's distribution; when the model has effectively assigned zero probability to that region of text space, no amount of reweighting will bring it back. On chat-turn checkpoints GRAIL improves readability, reduces repetition, and wins blind preference tests, while leaving weight-level behavior bounded by what the base model learned.</li>
           </ol>
         </section>
       </div>
@@ -320,11 +320,11 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
   <footer>
     <div class="wrap foot-inner">
       <div class="foot-note">
-        GRAIL (<code>grail-sampler</code>) &middot; MIT License &middot; David Torcivia.
+        GRAIL (grail-sampler v0.14.0) // MIT License // David Torcivia
       </div>
       <div class="foot-links">
         <a href="index.html">Overview</a>
-        <a href="samples.html">Samples</a>
+        <a href="samples.html">10 Samples</a>
         <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
         <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
       </div>
