@@ -1,0 +1,818 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Technical Paper — GRAIL &amp; GRAIL-SC</title>
+  <meta name="description" content="GRAIL &amp; GRAIL-SC: Geometric Riemannian Anti-Echo and Self-Contrastive Decoding for Long-Horizon LLM Prose." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="theme.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="mast-inner">
+      <a class="wordmark" href="index.html">GRAIL <span class="ver">v0.14.0</span></a>
+      <nav class="nav" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="samples.html">10 Samples</a>
+        <a href="paper.html" class="active">Paper</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()">Dark</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="rubric-sheet" data-style="draft">
+    <div class="rubric-inner wrap">
+      <div class="docs-grid">
+        <aside class="docs-toc" aria-label="Paper sections">
+          <ul>
+          <li><a href="#abstract">Abstract</a></li>
+          <li><a href="#1-introduction">1. Introduction</a></li>
+          <li><a href="#2-preliminaries-fisher-rao-geometry-on-the-top-k-simplex">2. Preliminaries: Fisher-Rao Geometry on the Top-K Simplex</a></li>
+          <li><a href="#3-single-stream-grail">3. Single-Stream GRAIL</a></li>
+          <li><a href="#4-self-contrastive-grail-sc-tiny-draft-sparse-contrast-systems-architecture">4. Self-Contrastive GRAIL-SC, Tiny-Draft Sparse Contrast &amp; Systems Architecture</a></li>
+          <li><a href="#5-experimental-setup">5. Experimental Setup</a></li>
+          <li><a href="#6-results">6. Results</a></li>
+          <li><a href="#7-limitations-the-radon-nikodym-support-collapse-boundary">7. Limitations: The Radon–Nikodym Support-Collapse Boundary</a></li>
+          <li><a href="#8-conclusion">8. Conclusion</a></li>
+          <li><a href="#references">References</a></li>
+          </ul>
+        </aside>
+
+        <article class="docs-body" id="paper-body">
+          <h1>GRAIL &amp; GRAIL-SC: Geometric Riemannian Anti-Echo and Self-Contrastive Decoding for Long-Horizon LLM Prose</h1>
+          <div class="paper-meta">
+            <span>David Torcivia</span>
+            <span>November 2026</span>
+            <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/paper/grail_paper.md">Markdown Source</a>
+            <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/posts/introducing_grail_and_grail_sc.md">Intro Essay</a>
+            <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/posts/the_laws_of_machine_tells.md">Eight Laws Essay</a>
+          </div>
+
+          <section id="abstract">
+<aside class="draft-note">
+<h3>ABSTRACT</h3>
+<p>Standard truncation samplers (<code>top_p</code>, <code>min_p</code>) apply one global threshold across all decoding positions, capping achievable surprisal near $4.6$ nats and compressing the $&gt;5$-nat tail of natural language ($18.3\%$ in published books) to $0.0\%\text{–}0.5\%$. Removing truncation corrupts intra-word spelling and leaves $2.15\times$ excessive morphological self-echo. Using logit-lens probes, we show that chat-tuned checkpoints retain rich lexical entropy through $90\%\text{–}98\%$ of network depth before collapsing the rare-token tail by $50\times$ (<code>Qwen3-4B</code>) to $107\times$ (<code>Gemma-4-12B-it</code>) in the final layers. We introduce <strong>GRAIL</strong> (<i>Geometric Riemannian Anti-Echo and Long-Horizon Decoding</i>) and <strong>GRAIL-SC</strong> (<i>Self-Contrastive Manifold Decoding</i>), a zero-extra-weight (<code>0 MB</code>), zero-hook logit-space decoding framework implemented across PyTorch, Apple Silicon MLX, and native C++17 <code>llama.cpp</code>. GRAIL decouples intra-word spelling (<code>min_p = 0.02</code>, $T = 0.72$) from word-start selection via a $9.5$-nat far-tail probability floor, composes split-scale unembedding anti-echo, morphological stem and opener damping, and prompt-exempt anti-nominalization inside a Fisher-Rao KL trust region, and holds long-horizon entropy with a rolling $64$-token surprisal thermostat. GRAIL-SC subtracts an aligned chat or textbook stream gated by Jensen-Shannon divergence, applies an asymmetric plausibility gate (<code>boost_min_p = 0.015</code>), and supports zero-sync sparse tiny-draft decoding (<code>35B</code> target paired with a <code>0.6B</code> drafter). On Apple Silicon MLX, single-stream GRAIL sustains $40.2\text{ tok/s}$ ($99.3\%$ of native <code>min_p</code> throughput, $0.18\text{ ms/tok}$ overhead); PyTorch MPS runs at $3.19\text{ ms/tok}$. Across 12 domains on stock <code>Qwen3.6-35B-A3B</code>, Tiny-Draft + Plausibility averages $51.6 \pm 1.0\text{ tok/s}$ ($3$ seeds, $n = 36$, $45.0 \pm 2.9\%$ <code>Mesmer-9B</code> human), and adding a $3 \times 28$ opening fork reaches $39.2\text{ tok/s}$, <code>10W–2L</code> blind cross-family A/B wins, and <code>9.2 / 9.2 / 7.1</code> judge ratings (vs. <code>min_p</code> <code>7.6 / 8.9 / 5.5</code>). In-turn GRAIL-SC beats <code>min_p</code> <code>7W–1L</code> on <code>Gemma-4-12B-it</code> and <code>8W–4L</code> on <code>Meta-Llama-3.1-8B-Instruct</code>. Across 80 verifiable math and factual QA questions, default GRAIL matches <code>min_p</code> identically at <code>63/80</code> ($95\%$ factual). Paired with fine-tuned weights (<code>Artaud</code>), single-stream GRAIL runs at $54.0\text{ tok/s}$ and clears all four detectors (<code>Desklib &lt; 1%</code>, <code>TMR &lt; 2%</code>, <code>ModernBERT &lt; 3%</code>, <code>Mesmer</code> up to $96.5\%$ human). Finally, we characterize the Radon–Nikodym support-collapse boundary separating logit-space reweighting from weight-space training.</p>
+</aside>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="1-introduction">
+<h2>1. Introduction</h2>
+<p>Long-horizon prose from instruction-tuned language models reads as mechanically uniform even at high parameter counts. Probing sparse Mixture-of-Experts (<code>Inkling-2-Mini</code>, 30B/128 experts), hybrid linear-attention MoE (<code>Qwen3.6-35B-A3B</code>, 256 experts), and dense transformers (<code>Gemma-4-12B-it</code>, <code>Meta-Llama-3.1-8B-Instruct</code>, <code>Qwen3-4B</code>, <code>SmolLM2-1.7B</code>), we identify four decoding-accessible statistical distortions alongside deeper representational constraints:</p>
+<ol>
+<li><strong>The <code>min_p</code> Truncation Barrier:</strong> Canonical published books cross $5.0$ nats of surprisal ($-\log P(y_t \mid y_{&lt;t}) &gt; 5$) on $18.3\%$ of tokens (roughly once every $5.4$ tokens). Under <code>T = 0.8, min_p = 0.05</code>, the cutoff caps candidate surprisal near $4.6$ nats, reducing $&gt;5$-nat frequency to $0.0\%\text{–}0.5\%$.</li>
+<li><strong>Subword vs. Word-Boundary Conflation:</strong> Removing truncation (<code>T = 1.0, top_p = 1.0</code>) restores the rare-token tail while applying the same dispersion to mid-word BPE continuations as to word starts, producing spelling artifacts (<code>algoritm</code>), glued words (<code>Thegarageis</code>), and hyphen-break glitches.</li>
+<li><strong>Excessive Autoregressive Self-Echo:</strong> Autoregressive attention repeats its own content words and 5-character morphological stems (<code>layer</code>, <code>layers</code>, <code>layering</code>) $2.15\times$ more often than published prose over a lagged $16\text{–}60$-word window ($+1.977$ vs. $+0.921$ nats PMI; $0.8858$ zero-training ROC-AUC).</li>
+<li><strong>Final-Layer Chat Tail Collapse &amp; Nominalization Drift:</strong> Post-trained chat models concentrate probability on Latinate nominalizations (<code>manifestation</code>, <code>oscillation</code>, <code>operational</code>, <code>paradigm</code>) and discourse signposts (<code>Furthermore</code>, <code>Ultimately</code>), while final layers under chat templates collapse $&gt;5$-nat mass $50\times\text{–}107\times$ relative to document continuation.</li>
+</ol>
+<p><code>GRAIL</code> and <code>GRAIL-SC</code> address these four distortions in logit space using only the model&#x27;s next-token logits $z_t \in \mathbb{R}^{|V|}$, its tokenizer vocabulary, and (optionally) its own $L_2$-normalized unembedding matrix $W_{\text{norm}} \in \mathbb{R}^{|V| \times d}$, requiring <code>0 MB</code> extra weights and <code>0</code> model hooks.</p>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/tail_split_architecture.svg" alt="GRAIL and GRAIL-SC Pipeline" /></div>
+  <figcaption>FIG 01 // GRAIL and GRAIL-SC Pipeline</figcaption>
+</figure>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="2-preliminaries-fisher-rao-geometry-on-the-top-k-simplex">
+<h2>2. Preliminaries: Fisher-Rao Geometry on the Top-$K$ Simplex</h2>
+<p>Let $z \in \mathbb{R}^K$ denote the top-$K$ plausible next-token logits ($K = 96$) with softmax distribution $p_i = \exp(z_i) / \sum_j \exp(z_j)$. Perturbing $z \mapsto z + \delta$ induces an exponential-family shift whose second-order Kullback–Leibler divergence is governed by the Fisher-Rao Riemannian inner product:</p>
+<div class="math-block">$$\langle u, v \rangle_{g_p} = \operatorname{Cov}_p(u, v) = \sum_{i=1}^K p_i \bigl(u_i - \mathbb{E}_p[u]\bigr)\bigl(v_i - \mathbb{E}_p[v]\bigr)$$</div>
+<div class="math-block">$$D_{\text{KL}}\bigl(p \,\|\, p_{z+\delta}\bigr) = \frac{1}{2} \|\delta\|_{g_p}^2 + O\bigl(\|\delta\|^3\bigr)$$</div>
+<p>Additive logit penalties sum linearly across heuristics (repetition penalty, contrastive delta, stylistic bias), causing runaway KL spikes on uncertain tokens and grammar breakage on forced tokens. Given a list of raw steering signals $\{(d^{(m)}, w_m)\}_{m=1}^M$, <strong>Riemannian Gram-Schmidt Composition</strong> centers each vector $\tilde{d}^{(m)} = d^{(m)} - \mathbb{E}_p[d^{(m)}]$, orthogonalizes it under $g_p$ against prior basis vectors $\{b^{(1)}, \dots, b^{(r)}\}$:</p>
+<div class="math-block">$$u^{(m)} = \tilde{d}^{(m)} - \sum_{j=1}^r \frac{\langle \tilde{d}^{(m)}, b^{(j)} \rangle_{g_p}}{\langle b^{(j)}, b^{(j)} \rangle_{g_p}} b^{(j)}$$</div>
+<p>forms $\Delta = \sum_m w_m u^{(m)}$, and radially projects $\Delta$ into an explicit KL trust region of budget $\kappa = \texttt{kl\_budget}$:</p>
+<div class="math-block">$$z&#x27; = z + \min\!\left(1,\; \frac{\sqrt{2\kappa}}{\|\Delta\|_{g_p}}\right) \Delta$$</div>
+<p>Solving the orthogonalization in $M \times M$ Gram-matrix space ($M \le 8$) avoids inner-loop synchronization on GPU. Two properties follow directly:</p>
+<ol>
+<li><strong>Syntactic Protection:</strong> On a syntactically forced token ($p_0 \to 1$), $\operatorname{Var}_p(u) \to 0$, so Fisher-centered perturbations vanish naturally without corrupting grammar.</li>
+<li><strong>Exact Non-Interference:</strong> Writing $z&#x27;$ back strictly over the top-$K$ indices (<code>z_mod[cand_ids] = cand_vals</code>) leaves the remaining $|V| - K$ tail logits unclipped and preserves upstream $-\infty$ masks without <code>NaN</code>.</li>
+</ol>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="3-single-stream-grail">
+<h2>3. Single-Stream <code>GRAIL</code></h2>
+<h3 id="3-1-subword-vs-word-boundary-tail-split-far-tail-floor">3.1 Subword vs. Word-Boundary Tail Split &amp; Far-Tail Floor</h3>
+<p>For every vocabulary entry, we precompute a boolean word-start mask $\mathcal{W}$ (leading space, newline, tab, or non-alphanumeric character) and an alphabetic-join mask $\mathcal{A}$. At step $t$, let $m_{\text{ws}} = \sum_{i \in \mathcal{W}} p_i$ over top-$K$.</p>
+<ul>
+<li><strong>Mid-word continuation</strong> ($\text{argmax}(z) \notin \mathcal{W} \land m_{\text{ws}} &lt; 0.20$): clamp tightly with $\texttt{min\_p} = 0.02$ at $T = 0.72$ and ban newline tokens. No anti-echo, contrastive, or temperature boosts fire inside a word.</li>
+<li><strong>Word boundary</strong> (all other steps): skip <code>min_p</code> and mask strictly below a far-tail floor $\max(z_{\text{mod}}) - \texttt{tail\_floor\_nats}$ (<code>9.5</code> nats, $p &lt; 7.5 \times 10^{-5}\, p_{\max}$). This retains the entire $5\text{–}9$ nat human rare-word band while blocking extreme outlier glitch tokens, lifting blind cross-family judge Coherence by $+2.0$ to $+2.5$ points ($6.0 \to 8.0\text{–}8.5 / 10$). When the previous token ended with an alphabetic character and $m_{\text{ws}} \ge 0.45$, low-probability alphabetic joins ($p &lt; 0.025$) are damped by $-8.0$ logits to prevent glued words (<code>Thegarageis</code>).</li>
+</ul>
+<p><strong>Exact Byte-Level BPE Vocabulary Decoding.</strong> GPT-2, Qwen, Llama, and Inkling tokenizers serialize non-ASCII UTF-8 bytes as shifted Latin codepoints in <code>U+0100..U+0143</code> (for example, <code>&quot;—&quot;</code> as <code>&quot;âĢĶ&quot;</code>, Arabic <code>&quot;بين&quot;</code> as <code>&quot;Ø¨ÙĬÙĨ&quot;</code>). Naive Unicode scans over <code>tok.get_vocab()</code> miss $100\%$ of non-Latin and em-dash tokens on these models. Decoding every vocabulary piece through the exact inverse GPT-2 byte table once at initialization ($\approx 0.4\text{ s}$) masks <code>43,547</code> non-Latin and <code>249</code> em-dash tokens on <code>Qwen3</code> (<code>60,860</code> / <code>17</code> on <code>Inkling-2</code>), keeping foreign-script leaks at zero (<code>NL = 0</code>).</p>
+<h3 id="3-2-split-scale-morphological-stem-opener-anti-echo">3.2 Split-Scale Morphological Stem &amp; Opener Anti-Echo</h3>
+<p>Let $W_{\text{norm}} \in \mathbb{R}^{|V| \times d}$ be the $L_2$-normalized output embedding matrix (projected via Johnson–Lindenstrauss to $d = 128$ in FP16, requiring <code>63.6 MB</code> for a 248k vocabulary, $32\times$ smaller than FP32) and $Q_{\text{prompt}} \in \mathbb{R}^{d \times r}$ an orthonormal SVD basis of non-function prompt content tokens. For every non-function generated token $y_t$:</p>
+<ul>
+<li><strong>Slow document EMA</strong> ($\tau_{\text{slow}} \approx 125\text{–}250$ tok, decay $0.992$): projected orthogonal to the prompt subspace, $u_{\text{slow}}^{\perp} = u_{\text{slow}} - Q_{\text{prompt}} Q_{\text{prompt}}^\top u_{\text{slow}}$, preventing thematic drift away from the prompt while repelling long-range paraphrase.</li>
+<li><strong>Fast local EMA</strong> ($\tau_{\text{fast}} \approx 15$ tok, decay $0.88$) <strong>+ 64-token 5-character morphological stem log-frequency damper</strong> (<code>-log(1 + count(stem5))</code>) <strong>+ lagged stale-echo damper</strong> (lag window $[-320, -10]$): left unprojected so even prompt nouns cannot loop verbatim within a paragraph.</li>
+<li><strong>Syntactic-Opener Anti-Echo (<code>anti_syntax_echo</code>) &amp; Semantic Velocity:</strong> Fisher-Rao damping of repeated sentence-opener grammatical classes (Determiner, Pronoun, Subordinator, Preposition, Adverb) over a $5$-sentence window, plus optional repulsion of the previous sentence&#x27;s $Q_{\text{prompt}}$-orthogonal mean embedding at sentence starts (<code>sent_tok_pos &lt;= 6</code>).</li>
+</ul>
+<p>All vectors are composed inside <code>riemann_compose</code> under <code>kl_budget</code>.</p>
+<h3 id="3-3-rolling-64-token-surprisal-thermostat">3.3 Rolling 64-Token Surprisal Thermostat</h3>
+<p>Tracking a rolling $64$-token window of raw base surprisals $\bar{s}_t$ and rare-token fraction $\bar{r}_{5,t} = \frac{1}{64}\sum \mathbf{1}[s &gt; 5]$:</p>
+<ul>
+<li><strong>Lower bound (flat RLHF valley escape):</strong> When $\bar{s}_t &lt; 2.15$, word-boundary temperature rises smoothly:</li>
+</ul>
+<div class="math-block">$$T_{\text{eff}} = \max\!\left(T_{\text{base}},\; 1.0 + \texttt{flat\_temp\_boost} \cdot \operatorname{clip}\!\left(\frac{2.15 - \bar{s}_t}{1.15}, 0, 1\right)\right)$$</div>
+<p>Because intra-word steps stay locked at $T = 0.72$, lifting $T_{\text{eff}}$ up to $1.20$ rescues flat technical stretches without spelling errors.</p>
+<ul>
+<li><strong>Upper bound (drift ceiling):</strong> When $\bar{s}_t &gt; 2.68$ and $\texttt{hot\_temp\_cool} &gt; 0$, temperature cools softly:</li>
+</ul>
+<div class="math-block">$$T_{\text{eff}} = \max\!\left(0.84,\; 1.0 - \texttt{hot\_temp\_cool} \cdot \operatorname{clip}\!\left(\frac{\bar{s}_t - 2.68}{0.65}, 0, 1\right)\right)$$</div>
+<p>and damps perturbation gain <code>thermo_gain</code>, holding long essays inside the human surprisal band without truncating the tail.</p>
+<h3 id="3-4-prompt-exempt-anti-nominalization-structural-habit-masks">3.4 Prompt-Exempt Anti-Nominalization &amp; Structural Habit Masks</h3>
+<p>Comparing 12 pre-2020 human technical essays ($99.5\%$ <code>Mesmer-9B</code> human at $1{,}000$ words) against stock <code>Gemma-4-12B-it</code> ($0.0\%$) showed zero overlap in Latinate nominalization density ($1.1\%\text{–}3.1\%$ vs. $4.0\%\text{–}8.6\%$) and mean word length ($4.25\text{–}4.85$ vs. $5.06\text{–}5.63$). When <code>anti_nominalization &gt; 0</code>, GRAIL adds a $-1.0$ Fisher-Rao tangent vector on plausible ($p_{\text{raw}} \ge 5 \times 10^{-4} p_{\max}$) word-start tokens matching an RLHF-filler lexicon or <code>^[a-z]{5,}(tion|sion|ment|ity|ance|ence|ization|izing|ism|ality|ational|ological)$</code> ($\ge 9$ chars), exempting every 5-character stem present in the prompt so domain terms (<code>quantization</code>, <code>compaction</code>) are untouched.</p>
+<p>Stateful word-start masks apply deterministic pre-Riemann guards outside quotation marks (quote parity disables lexical penalties inside quoted speech):</p>
+<ul>
+<li><strong>Anti-antithesis pivot guard (<code>anti_antithesis</code>):</strong> Tracks clause-level negation state and damps contrastive hedges (<code>merely</code>, <code>just</code>, <code>simply</code> at <code>-2.0</code>), semicolon/em-dash pivots (<code>-2.6</code>), comma pivots (<code>-2.2</code>), and semicolons/dashes inside negated clauses (<code>-1.1</code>). Removing &quot;pink-elephant&quot; negative prompt rules (explicitly instructing the model not to write <code>&quot;is not X; it is Y&quot;</code>) further reduced opening antithesis hits from <code>3</code> to <code>0</code> on <code>Qwen3.6-35B-A3B</code>.</li>
+<li><strong>Colon/semicolon cooldown (<code>colon_semi_cooldown_steps = 28</code>):</strong> Forensic comparison of stock <code>Qwen3.6</code> <code>Mesmer</code> wins ($\ge 40\%$, $n = 9$) against losses ($&lt; 5\%$, $n = 38$) showed $2.3\times$ lower colon/semicolon density in wins; enforcing a 28-token cooldown removes over-punctuated list cadences.</li>
+<li><strong>EOS, reasoning-tag, and byline guards:</strong> <code>min_tokens_before_eos</code> prevents premature termination on long prompts, <code>REASONING_CONTROL_TOKENS</code> bans <code>&lt;think&gt;</code>/<code>&lt;thought&gt;</code> leaks in cross-frame mode, and <code>anti_byline_opener</code> blocks blog-byline openers (<code>By ...</code>, <code>Author: ...</code>, <code>Published ...</code>).</li>
+</ul>
+<h3 id="3-5-adaptive-cliff-flip-phave-xtc-opening-forks-sentence-aligned-smc">3.5 Adaptive Cliff-Flip, <code>PhaVE-XTC</code>, Opening Forks &amp; Sentence-Aligned SMC</h3>
+<ul>
+<li><strong>Adaptive Cliff-Flip &amp; Varentropy-Gated <code>PhaVE-XTC</code>:</strong> Gently flattens narrow bimodal top-6 peaks and fires <code>PhaVE-XTC</code> only when varentropy $V \ge 1.35$ and entropy $H \ge 0.90$. Under <code>adaptive_cliff_xtc = True</code>, both activate strictly inside flat valleys ($\bar{r}_5 &lt; 13.5\%$ or $\bar{s} &lt; 2.35$).</li>
+<li><strong>Batched Opening Forks &amp; Front-Loaded Beam Decay (<code>Fast-SMC</code>):</strong> On-demand batched <code>B = k</code> forks at Sentence 1 (e.g., <code>3 × 28</code> tokens, <code>max_p_forks = 0</code>) use <code>&lt;0.5 ms</code> bit-exact KV/DeltaNet cache rewind to escape bistable opening valleys. <code>GrailSMCSampler</code> extends native <code>.merge()</code> / <code>.filter()</code> cache resampling to <code>B = 4</code> parallel trajectories with sentence-boundary resampling and optional front-loaded beam decay (<code>beam_collapse_at = 100</code>).</li>
+</ul>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="4-self-contrastive-grail-sc-tiny-draft-sparse-contrast-systems-architecture">
+<h2>4. Self-Contrastive <code>GRAIL-SC</code>, Tiny-Draft Sparse Contrast &amp; Systems Architecture</h2>
+<h3 id="4-1-cross-frame-in-turn-anchor-refreshed-grail-sc">4.1 Cross-Frame, In-Turn &amp; Anchor-Refreshed <code>GRAIL-SC</code></h3>
+<p>When RLHF typicality dominates single-stream logits, <strong>GRAIL-SC</strong> runs two synchronized streams of identical weights (<code>0 MB</code> extra parameters):</p>
+<ul>
+<li><strong>Cross-Frame (<code>build_cross_frame_prompts</code>, base-capable instruct models such as <code>Qwen3.6</code> and <code>Qwen3</code>):</strong> $P_+(y_t \mid x_{\text{doc}}, y_{&lt;t})$ continues a role-free document header while $P_-(y_t \mid x_{\text{chat}}, y_{&lt;t})$ runs the aligned chat/textbook framing (<code>neg_style = &quot;chat_textbook&quot;</code>) over the identical generated history $y_{&lt;t}$.</li>
+<li><strong>In-Turn Contrast (<code>build_inturn_contrast_prompts</code>, strictly chat-turn models such as <code>Gemma-4-12B-it</code> and <code>Meta-Llama-3.1-8B-Instruct</code>):</strong> Both streams stay inside the native chat turn, contrasting a direct literary/technical persona against a textbook-explainer persona.</li>
+</ul>
+<p>At each word boundary, GRAIL-SC computes top-96 Jensen–Shannon divergence $D_{\text{JS}}(P_+^{(\tau)} \| P_-^{(\tau)})$ at <code>probe_temp = 1.25</code> (preventing sharp RLHF peaks from zeroing the gate when $H(P_+) &lt; 0.95$) and scales the clamped log-likelihood ratio:</p>
+<div class="math-block">$$g_{\text{JS}} = \min\!\left(1,\; \frac{D_{\text{JS}}(P_+^{(\tau)} \| P_-^{(\tau)})}{\tau_{\text{JS}}}\right), \qquad d_{\text{RLHF}} = \mathbf{1}_{\text{active}} \cdot \operatorname{clip}\!\bigl(\log P_+ - \log P_-,\; -c,\; +c\bigr)$$</div>
+<p>To prevent contrast dilution over long passages, <strong>Anchor-Refresh (<code>neg_refresh_window = 96</code>)</strong> periodically re-prefills only the negative stream at paragraph boundaries with <code>[neg_prompt + last_96_tokens]</code>, lifting late-essay log-likelihood ratio $3.1\times$ on average ($0.206 \to 0.642$) and $10.7\times$ on long systems essays (<code>0.136 → 1.458</code>). An optional <strong>Opening Alpha Surge</strong> (<code>opening_alpha_boost = 0.45</code> over the first 28 tokens) sharpens Sentence-1 escape.</p>
+<h3 id="4-2-asymmetric-plausibility-gate-boost-min-p-0-015">4.2 Asymmetric Plausibility Gate (<code>boost_min_p = 0.015</code>)</h3>
+<p>In contrastive decoding, suppressing clichés ($d_{\text{RLHF}} &lt; 0$) and boosting alternative tokens ($d_{\text{RLHF}} &gt; 0$) carry asymmetric risk: suppressing an overconfident chat cliché is safe across the support, whereas boosting an improbable token from the far tail can inject syntax glitches. Restricting positive contrastive boosts to tokens with sufficient target probability while leaving cliché suppression and the unclipped tail unrestricted yields the <strong>Asymmetric Plausibility Gate</strong>:</p>
+<div class="math-block">$$d_{\text{RLHF}}^{\text{gated}}(i) = \begin{cases} d_{\text{RLHF}}(i) &amp; \text{if } d_{\text{RLHF}}(i) \le 0 \;\lor\; P_+(i) \ge \texttt{boost\_min\_p} \cdot \max_j P_+(j) \\ 0 &amp; \text{otherwise} \end{cases}$$</div>
+<p>With <code>boost_min_p = 0.015</code>, positive contrastive shifts land strictly on plausible target tokens, stabilizing multi-seed coherence without clipping rare-word selection.</p>
+<h3 id="4-3-zero-sync-syntax-gated-sparse-tiny-draft-contrast">4.3 Zero-Sync Syntax-Gated Sparse Tiny-Draft Contrast</h3>
+<p>Running a full <code>B = 2</code> pass on a 35B model cuts throughput by ~16%. <strong>Sparse Tiny-Draft Contrast</strong> (<code>make_draft_sc_stepper</code> in MLX; <code>generate_draft_sc</code> in PyTorch) replaces the same-size negative stream with a tiny same-family drafter (e.g., <code>Qwen3-0.6B-4bit</code>, ~350 MB, cross-tokenizer aligned by text prefix) and skips draft forward passes on syntactically forced continuations (<code>sparse_draft = True</code>, <code>max_skip_chunk = 2</code>, skipping <code>35.8%</code> of draft passes with zero extra GPU syncs). Paired with <code>Qwen3.6-35B-A3B</code>, this reaches <strong><code>51.6 ± 1.0 tok/s</code></strong> no-fork and <strong><code>39.2 tok/s</code></strong> with a <code>3 × 28</code> S1 fork.</p>
+<h3 id="4-4-production-serving-1-sync-mlx-top-k-first-pytorch-mps-multi-turn-speculative-verification-native-c-17-llama-cpp">4.4 Production Serving: 1-Sync MLX, Top-K-First PyTorch MPS, Multi-Turn, Speculative Verification &amp; Native C++17 <code>llama.cpp</code></h3>
+<ul>
+<li><strong>1-Sync Pure-GPU MLX Engine:</strong> Replacing per-token Python loops with GPU ring-buffer broadcasts (<code>[96, 64]</code> and <code>[96, 310]</code> int32 masks), branchless subword/word-start selection, and an <code>@mx.compile</code> finalizer collapses <code>GRAIL</code>, <code>GRAIL-SC</code>, and <code>GrailSMCSampler</code> to <strong>1 Metal <code>mx.eval</code> per token</strong>, reaching <strong><code>40.2 tok/s</code></strong> vs. <code>40.5 tok/s</code> bare <code>min_p</code> (<strong><code>99.3%</code> native speed, <code>0.18 ms/tok</code> overhead</strong>).</li>
+<li><strong>Top-K-First PyTorch MPS Optimization:</strong> Precomputing one <code>_static_bias</code> tensor, moving dynamic masks onto the <code>k = 96</code> slice, caching <code>(z, lse_base)</code>, vectorizing <code>PhaVE-XTC</code> on GPU, storing <code>JL-128</code> <code>lm_norm</code> in FP16, and solving Fisher-Rao in $M \times M$ Gram space lowers Apple MPS (<code>V = 151,936</code>) latency from <code>5.15 → 3.19 ms/tok</code> (<code>-38.1%</code>) for <code>GrailLogitsProcessor</code> and <code>5.84 → 3.70 ms/tok</code> (<code>-36.6%</code>) for <code>GrailSCLogitsProcessor</code>.</li>
+<li><strong>Multi-Turn &amp; Exact Speculative / MTP Verification:</strong> <code>reset_turn()</code> / <code>reset_turn_state()</code> clears per-turn sentence/quote/antithesis state while keeping long-horizon stem and embedding anti-echo memory across assistant turns. <code>verify_draft_batch()</code> implements exact Leviathan-et-al. rejection sampling sequentially through GRAIL&#x27;s stateful logit transform over <code>[K + 1, V]</code> target batches, advancing internal state only for accepted tokens and sampling the exact residual bonus token on rejection (live-verified <code>4/4</code> acceptance on <code>Qwen3.6-35B-A3B</code>).</li>
+<li><strong>Native C++17 <code>llama.cpp</code>:</strong> <code>examples/llamacpp_grail_sampler.hpp</code> implements <code>llama_sampler_init_grail(vocab, params)</code> as a standalone zero-warning C++17 header (<code>clang++ -std=c++17 -Wall -Wextra -Werror</code>) against upstream <code>llama.h</code>.</li>
+</ul>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="5-experimental-setup">
+<h2>5. Experimental Setup</h2>
+<p>We evaluate across <strong>four calibrated open-weight detector architectures</strong> spanning four model families: <strong>Mesmer-9B</strong> (<code>Qwen3.5-9B</code>, $1.0000$ ROC-AUC on our calibration set), <strong>Desklib</strong> (<code>DeBERTa-v3-large</code>, $0.9784$ AUC), <strong>TMR-RoBERTa</strong> (hard-negative-mined RoBERTa, whitespace-normalized, $0.9353$ AUC), and <strong>ModernBERT</strong> (RAID+MAGE, whitespace-normalized, $0.9129$ AUC), alongside <strong>Slop</strong> purity ($1.000$ = zero cliché hits), morphological <strong>Stem Echo</strong>, nominalization rate (<code>nom%</code>), antithesis count (<code>anti</code>), non-Latin leak count (<code>NL</code>), blind cross-family $1\text{–}10$ ratings (Accuracy / Coherence / Naturalness), position-balanced blind A/B preference tests, an <strong>80-question verifiable math &amp; factual QA harness</strong>, and live <strong>Pangram 4.1</strong> checks on $1{,}000+$-word essays.</p>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="6-results">
+<h2>6. Results</h2>
+<h3 id="6-1-multi-domain-generalization-on-stock-qwen3-6-35b-a3b-12-prompts">6.1 Multi-Domain Generalization on Stock <code>Qwen3.6-35B-A3B</code> (12 Prompts)</h3>
+<p>Evaluated on unmodified <code>Qwen3.6-35B-A3B</code> across 12 diverse prompts (3 systems engineering, 3 physical science, 3 literary observation, 3 essays; 8 unseen; 380 tokens each), judged blindly by <code>Gemma-4-12B-it</code>:</p>
+<div class="table-scroll"><table class="data-table"><thead><tr>
+<th>Sampler (<code>Qwen3.6-35B-A3B</code>, 12 Prompts)</th>
+<th class="num">Speed</th>
+<th>Mesmer Mean / Med (<code>&gt;=50%</code>, Peak)</th>
+<th class="num">Desklib AI% (<code>&lt;=20%</code>)</th>
+<th class="num">TMR AI%</th>
+<th class="num">ModernBERT AI%</th>
+<th class="num">Stem Echo</th>
+<th class="num">Anti (12)</th>
+<th class="num">Judge Acc / Coh / Nat</th>
+<th class="num">Blind A/B vs. <code>min_p</code></th>
+</tr></thead><tbody>
+<tr>
+<td><code>min_p</code> (<code>T=0.8, min_p=0.05</code>)</td>
+<td class="num">48.2 tok/s</td>
+<td>0.0% / 0.0% (0/12, 0.0%)</td>
+<td class="num">100.0% (0/12)</td>
+<td class="num">97.7%</td>
+<td class="num">86.7%</td>
+<td class="num">0.325</td>
+<td class="num">5</td>
+<td class="num">7.6 / 8.9 / 5.5</td>
+<td class="num">baseline</td>
+</tr>
+<tr>
+<td><code>Fast-SMC</code> (<code>B=4 -&gt; B=1</code> at 100t)</td>
+<td class="num">36.3 tok/s</td>
+<td>0.6% / 0.2% (0/12, 2.1%)</td>
+<td class="num">52.8% (5/12)</td>
+<td class="num">71.0%</td>
+<td class="num">49.0%</td>
+<td class="num">0.192</td>
+<td class="num">2</td>
+<td class="num">8.1 / 8.4 / 5.8</td>
+<td class="num">7W–5L</td>
+</tr>
+<tr>
+<td><code>Fast-SC-SMC</code> (<code>B=6 -&gt; B=2</code> at 100t)</td>
+<td class="num">28.9 tok/s</td>
+<td>29.3% / 5.6% (3/12, 99.6%)</td>
+<td class="num">44.9% (6/12)</td>
+<td class="num">64.5%</td>
+<td class="num">21.8%</td>
+<td class="num"><strong>0.177</strong></td>
+<td class="num">2</td>
+<td class="num">7.6 / 7.2 / 6.5</td>
+<td class="num">7W–5L</td>
+</tr>
+<tr>
+<td><code>Cross-Frame GRAIL-SC</code> (<code>B=2</code>, no fork)</td>
+<td class="num">35.2 tok/s</td>
+<td><strong>47.0% / 35.6% (6/12, 99.4%)</strong></td>
+<td class="num">53.9% (4/12)</td>
+<td class="num">59.0%</td>
+<td class="num">32.7%</td>
+<td class="num">0.197</td>
+<td class="num"><strong>0</strong></td>
+<td class="num">7.1 / 7.2 / 6.3</td>
+<td class="num">8W–3L–1T</td>
+</tr>
+<tr>
+<td><code>Cross-Frame GRAIL-SC + Fork</code> (<code>B=2 + B=8</code>)</td>
+<td class="num">29.1 tok/s</td>
+<td>33.0% / 0.2% (4/12, 96.0%)</td>
+<td class="num">61.5% (3/12)</td>
+<td class="num">66.8%</td>
+<td class="num">30.7%</td>
+<td class="num">0.185</td>
+<td class="num"><strong>0</strong></td>
+<td class="num">8.4 / 8.2 / 7.2</td>
+<td class="num">8W–4L</td>
+</tr>
+<tr>
+<td><code>Dual-Failure + Surge + Fork</code> (<code>chat_textbook</code>)</td>
+<td class="num">31.0 tok/s</td>
+<td>35.7% / 2.6% (4/12, <strong>99.9%</strong>)</td>
+<td class="num">42.5% (5/12)</td>
+<td class="num">59.5%</td>
+<td class="num">29.4%</td>
+<td class="num">0.212</td>
+<td class="num">1</td>
+<td class="num">8.6 / 8.3 / <strong>8.2</strong></td>
+<td class="num">9W–3L</td>
+</tr>
+<tr>
+<td><code>Dual-Failure + S1-Only Fork</code> (<code>s1=40</code>)</td>
+<td class="num">28.1 tok/s</td>
+<td>33.1% / 0.3% (4/12, <strong>99.9%</strong>)</td>
+<td class="num">40.0% (6/12)</td>
+<td class="num">60.7%</td>
+<td class="num"><strong>13.8%</strong></td>
+<td class="num">0.226</td>
+<td class="num">2</td>
+<td class="num">8.5 / 8.0 / 7.8</td>
+<td class="num">9W–3L</td>
+</tr>
+<tr>
+<td><code>Tiny-Draft + Plausibility</code> (3-seed, <code>n=36</code>)</td>
+<td class="num"><strong>51.6 ± 1.0</strong></td>
+<td>45.0 ± 2.9% (17/36, <strong>99.9%</strong>)</td>
+<td class="num">55.0 ± 9.8%</td>
+<td class="num"><strong>49.2 ± 6.0%</strong></td>
+<td class="num">33.4 ± 3.6%</td>
+<td class="num">0.232</td>
+<td class="num"><strong>0</strong> <i>(1/36)</i></td>
+<td class="num">7.3 / 7.1 / 7.2</td>
+<td class="num">7W–5L</td>
+</tr>
+<tr class="win">
+<td><strong><code>Tiny-Draft + Plausibility + S1 Fork</code></strong> (<code>3×28</code>)</td>
+<td class="num"><strong>39.2 tok/s</strong></td>
+<td>28.7% / 1.5% (3/12, 99.7%)</td>
+<td class="num"><strong>39.2% (5/12)</strong></td>
+<td class="num">58.3%</td>
+<td class="num">39.4%</td>
+<td class="num">0.185</td>
+<td class="num"><strong>0</strong></td>
+<td class="num"><strong>9.2 / 9.2 / 7.1</strong></td>
+<td class="num"><strong>10W–2L</strong></td>
+</tr>
+<tr>
+<td><code>Sparse Draft-Contrast</code> (<code>4B</code>, <code>n=12</code>)</td>
+<td class="num">23.7 tok/s</td>
+<td>45.7% / <strong>40.6% (6/12</strong>, 98.3%)</td>
+<td class="num">47.3% (6/12)</td>
+<td class="num">54.5%</td>
+<td class="num">20.2%</td>
+<td class="num">0.193</td>
+<td class="num"><strong>0</strong></td>
+<td class="num">6.9 / 6.9 / 6.6</td>
+<td class="num">6W–5L–1T</td>
+</tr>
+</tbody></table></div>
+<p><code>Tiny-Draft + Plausibility + S1 Fork</code> (<code>3 × 28</code>, <code>max_p_forks = 0</code>, <code>39.2 tok/s</code>) sets the Pareto frontier on <code>Qwen3.6-35B-A3B</code>: <strong><code>10W–2L</code> (<code>83.3%</code>)</strong> blind A/B wins over <code>min_p</code>, <strong><code>9.2 / 9.2 / 7.1</code></strong> blind ratings (beating <code>min_p</code> on Accuracy, Coherence, and Naturalness simultaneously), lowest 12-prompt Desklib (<code>39.2%</code>), <code>0.185</code> stem echo, and <code>0/12</code> antithesis. Over 3 seeds (<code>n = 36</code>), <code>Tiny-Draft + Plausibility</code> holds <strong><code>51.6 ± 1.0 tok/s</code></strong>, <strong><code>45.0 ± 2.9%</code> <code>Mesmer-9B</code> human</strong>, <code>0.232 ± 0.017</code> stem echo, and zero short/byline runs (<code>min 137–229w</code>).</p>
+<h3 id="6-2-three-family-chat-validation-gemma-4-12b-it-meta-llama-3-1-8b-instruct">6.2 Three-Family Chat Validation (<code>Gemma-4-12B-it</code> &amp; <code>Meta-Llama-3.1-8B-Instruct</code>)</h3>
+<p>Strictly chat-turn checkpoints fail to reliably continue bare document headers even under <code>min_p</code> (collapsing to 1–2 words or <code>thought</code> loops on 3/8 prompts on <code>Gemma-4-12B-it</code>). Running <code>In-Turn GRAIL-SC</code> (<code>build_inturn_contrast_prompts</code>) inside the native chat turn resolves this across both model families (<code>Gemma-4-12B-it</code> judged blindly by <code>Qwen3.6-35B-A3B</code>; <code>Meta-Llama-3.1-8B-Instruct</code> judged blindly by <code>Gemma-4-12B-it</code>):</p>
+<div class="table-scroll"><table class="data-table"><thead><tr>
+<th>Model &amp; Sampler (Native Chat Turn)</th>
+<th class="num">Speed</th>
+<th class="num">Avg Words</th>
+<th class="num">Desklib AI%</th>
+<th class="num">TMR AI%</th>
+<th class="num">ModernBERT AI%</th>
+<th class="num">Stem Echo</th>
+<th class="num">Antithesis</th>
+<th class="num">Judge Acc / Coh / Nat</th>
+<th class="num">Blind A/B vs. <code>min_p</code></th>
+</tr></thead><tbody>
+<tr>
+<td><code>Gemma-4-12B-it</code> (<code>min_p</code>, <code>n=8</code>)</td>
+<td class="num">44.0 tok/s</td>
+<td class="num">264</td>
+<td class="num">99.8%</td>
+<td class="num">96.5%</td>
+<td class="num">96.4%</td>
+<td class="num">0.250</td>
+<td class="num">2</td>
+<td class="num">8.6 / 8.6 / 8.0</td>
+<td class="num">baseline</td>
+</tr>
+<tr>
+<td><code>Gemma-4-12B-it</code> (<strong><code>In-Turn GRAIL-SC</code></strong>, <code>B=2</code>)</td>
+<td class="num"><strong>35.0 tok/s</strong></td>
+<td class="num">308</td>
+<td class="num"><strong>60.9%</strong></td>
+<td class="num"><strong>49.7%</strong></td>
+<td class="num">37.1%</td>
+<td class="num"><strong>0.144</strong></td>
+<td class="num">3</td>
+<td class="num">8.8 / 8.2 / <strong>9.0</strong></td>
+<td class="num"><strong>7W–1L</strong></td>
+</tr>
+<tr>
+<td><code>Gemma-4-12B-it</code> (<strong><code>In-Turn GRAIL-SC + Fork</code></strong>)</td>
+<td class="num">29.4 tok/s</td>
+<td class="num">308</td>
+<td class="num">68.1%</td>
+<td class="num">53.8%</td>
+<td class="num"><strong>33.7%</strong></td>
+<td class="num">0.167</td>
+<td class="num">4</td>
+<td class="num"><strong>8.9 / 9.0 / 8.9</strong></td>
+<td class="num"><strong>7W–1L</strong></td>
+</tr>
+<tr>
+<td><code>Llama-3.1-8B-Instruct</code> (<code>min_p</code>, <code>n=12</code>)</td>
+<td class="num">78.0 tok/s</td>
+<td class="num">298</td>
+<td class="num">100.0%</td>
+<td class="num">96.1%</td>
+<td class="num">98.7%</td>
+<td class="num">0.296</td>
+<td class="num">0</td>
+<td class="num">9.2 / 9.2 / 7.4</td>
+<td class="num">baseline</td>
+</tr>
+<tr>
+<td><code>Llama-3.1-8B-Instruct</code> (<strong><code>In-Turn GRAIL-SC</code></strong>, <code>B=2</code>)</td>
+<td class="num"><strong>53.5 tok/s</strong></td>
+<td class="num">303</td>
+<td class="num"><strong>60.5%</strong></td>
+<td class="num"><strong>57.4%</strong></td>
+<td class="num"><strong>22.5%</strong></td>
+<td class="num"><strong>0.133</strong></td>
+<td class="num"><strong>0</strong></td>
+<td class="num">7.7 / 6.6 / 6.5</td>
+<td class="num"><strong>8W–4L</strong></td>
+</tr>
+</tbody></table></div>
+<h3 id="6-3-throughput-memory-apple-silicon-mlx-pytorch-mps">6.3 Throughput &amp; Memory (Apple Silicon MLX &amp; PyTorch MPS)</h3>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/v07_speed_and_memory.svg" alt="GRAIL Throughput and Memory Optimization" /></div>
+  <figcaption>FIG 02 // GRAIL Throughput and Memory Optimization</figcaption>
+</figure>
+<div class="table-scroll"><table class="data-table"><thead><tr>
+<th>Mode (Apple Silicon MLX, <code>JL-128</code> <code>63.6–67.1 MB</code>)</th>
+<th class="num"><code>Qwen3.6-35B</code> (MoE)</th>
+<th class="num"><code>Gemma-4-12B</code> (Dense)</th>
+<th class="num"><code>Artaud</code> (Inkling-2)</th>
+<th>Notes</th>
+</tr></thead><tbody>
+<tr>
+<td><code>min_p</code> (<code>T=0.8, min_p=0.05</code>)</td>
+<td class="num">40.5 tok/s (100%)</td>
+<td class="num">42.4 tok/s (100%)</td>
+<td class="num">51.3 tok/s</td>
+<td>Bare <code>mlx-lm</code> baseline</td>
+</tr>
+<tr class="win">
+<td><strong>Standard <code>GRAIL</code></strong> (single-stream)</td>
+<td class="num"><strong>40.2 tok/s (99.3%)</strong></td>
+<td class="num"><strong>36.0 tok/s (84.9%)</strong></td>
+<td class="num"><strong>54.0 tok/s</strong></td>
+<td><code>0.18 ms/tok</code> on <code>Qwen3.6</code>; <code>3.19 ms/tok</code> on PyTorch MPS (<code>V=151k</code>)</td>
+</tr>
+<tr>
+<td><code>GRAIL</code> (+ batched <code>B=4</code> opening fork)</td>
+<td class="num">33.5 tok/s (82.7%)</td>
+<td class="num">31.8 tok/s (75.0%)</td>
+<td class="num">—</td>
+<td>Native <code>B=1</code> KV cache; merges only at forks</td>
+</tr>
+<tr>
+<td><code>GRAIL-SC</code> (batched <code>B=2</code>)</td>
+<td class="num">33.9 tok/s (83.7%)</td>
+<td class="num">32.0 tok/s (75.5%)</td>
+<td class="num">—</td>
+<td>Dual stream in one pass; <code>3.70 ms/tok</code> on PyTorch MPS</td>
+</tr>
+<tr>
+<td><code>Tiny-Draft Sparse Contrast</code> (<code>35B + 0.6B</code>)</td>
+<td class="num"><strong>51.6 ± 1.0 tok/s</strong></td>
+<td class="num">—</td>
+<td class="num">—</td>
+<td>Zero-sync syntax-gated skipping; <code>39.2 tok/s</code> with <code>3×28</code> S1 fork</td>
+</tr>
+<tr>
+<td><code>Fast-SMC</code> (<code>B=4 -&gt; B=1</code> at 100 tok)</td>
+<td class="num">36.3 tok/s</td>
+<td class="num">—</td>
+<td class="num">—</td>
+<td><code>+77%</code> faster than full-length <code>B=4</code> SMC</td>
+</tr>
+<tr>
+<td><code>GRAIL-SMC</code> (full-length <code>B=4</code>)</td>
+<td class="num">20.5 tok/s (50.6%)</td>
+<td class="num">24.1 tok/s (56.8%)</td>
+<td class="num">—</td>
+<td>4 parallel trajectories</td>
+</tr>
+<tr>
+<td><code>GRAIL-SC-SMC</code> (full-length <code>K=3, B=6</code>)</td>
+<td class="num">18.6 tok/s (45.9%)</td>
+<td class="num">17.1 tok/s (40.3%)</td>
+<td class="num">—</td>
+<td>3 dual-contrastive trajectories (6 streams)</td>
+</tr>
+</tbody></table></div>
+<h3 id="6-4-head-to-head-vs-published-baselines-stock-qwen3-6-35b-a3b">6.4 Head-to-Head vs. Published Baselines (Stock <code>Qwen3.6-35B-A3B</code>)</h3>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/baseline_head_to_head.svg" alt="9-Sampler Head-to-Head" /></div>
+  <figcaption>FIG 03 // 9-Sampler Head-to-Head</figcaption>
+</figure>
+<p>Mean across 4 raw-document prompts (2 technical, 2 literary) on identical stock <code>Qwen3.6-35B-A3B</code> weights, judged blindly by <code>Gemma-4-12B-it</code>:</p>
+<div class="table-scroll"><table class="data-table"><thead><tr>
+<th>Sampler (Identical Stock Weights)</th>
+<th class="num">Speed</th>
+<th class="num">Mesmer P(H) Mean (Peak)</th>
+<th class="num">Desklib AI%</th>
+<th class="num">TMR AI%</th>
+<th class="num">ModernBERT AI%</th>
+<th class="num">Tail &gt;5 nats</th>
+<th class="num">Stem Echo</th>
+<th class="num">Anti (4)</th>
+<th class="num">Judge Acc / Coh / Nat</th>
+</tr></thead><tbody>
+<tr>
+<td><code>min_p</code> (Nguyen et al. 2024)</td>
+<td class="num">41.3 tok/s</td>
+<td class="num">0.0% (0.0%)</td>
+<td class="num">99.5%</td>
+<td class="num">71.3%</td>
+<td class="num">74.7%</td>
+<td class="num">0.0%</td>
+<td class="num">0.284</td>
+<td class="num">3</td>
+<td class="num">9.0 / 10.0 / 8.5</td>
+</tr>
+<tr>
+<td><code>top_p</code> (Holtzman et al. 2020)</td>
+<td class="num">42.6 tok/s</td>
+<td class="num">0.0% (0.0%)</td>
+<td class="num">99.7%</td>
+<td class="num">95.2%</td>
+<td class="num">75.2%</td>
+<td class="num">1.2%</td>
+<td class="num">0.348</td>
+<td class="num">2</td>
+<td class="num">9.5 / 9.5 / 9.2</td>
+</tr>
+<tr>
+<td><code>DRY</code> (Repetition Penalty)</td>
+<td class="num">41.1 tok/s</td>
+<td class="num">0.0% (0.0%)</td>
+<td class="num">94.3%</td>
+<td class="num">71.6%</td>
+<td class="num">50.4%</td>
+<td class="num">0.0%</td>
+<td class="num">0.309</td>
+<td class="num">3</td>
+<td class="num">7.5 / 9.2 / 7.8</td>
+</tr>
+<tr>
+<td><code>Typical</code> (Meister et al. 2023)</td>
+<td class="num">40.8 tok/s</td>
+<td class="num">3.5% (14.0%)</td>
+<td class="num">62.8%</td>
+<td class="num">58.6%</td>
+<td class="num">74.7%</td>
+<td class="num">4.1%</td>
+<td class="num">0.283</td>
+<td class="num">0</td>
+<td class="num">9.0 / 9.8 / 8.5</td>
+</tr>
+<tr>
+<td><code>XTC</code> (Standalone)</td>
+<td class="num">41.1 tok/s</td>
+<td class="num">17.0% (67.9%)</td>
+<td class="num">80.8%</td>
+<td class="num">74.7%</td>
+<td class="num">74.3%</td>
+<td class="num">6.7%</td>
+<td class="num">0.239</td>
+<td class="num">0</td>
+<td class="num">7.8 / 8.8 / 7.8</td>
+</tr>
+<tr>
+<td><code>Eta</code> (Hewitt et al. 2022)</td>
+<td class="num">40.6 tok/s</td>
+<td class="num">18.9% (70.8%)</td>
+<td class="num">73.6%</td>
+<td class="num">65.5%</td>
+<td class="num">3.3%</td>
+<td class="num">12.7%</td>
+<td class="num">0.242</td>
+<td class="num">0</td>
+<td class="num">8.0 / 9.0 / 8.8</td>
+</tr>
+<tr class="win">
+<td><strong><code>GRAIL-SC</code></strong> (Batched <code>B=2</code>, Anchor)</td>
+<td class="num">33.9 tok/s</td>
+<td class="num">14.9% (55.1%)</td>
+<td class="num"><strong>17.6%</strong></td>
+<td class="num"><strong>28.0%</strong></td>
+<td class="num"><strong>1.8%</strong></td>
+<td class="num">15.2%</td>
+<td class="num">0.288</td>
+<td class="num"><strong>0</strong></td>
+<td class="num">7.5 / 8.5 / 7.8</td>
+</tr>
+<tr class="win">
+<td><strong><code>GRAIL-SMC</code></strong> (Sentence-Aligned <code>B=4</code>)</td>
+<td class="num">20.5 tok/s</td>
+<td class="num"><strong>29.3% (89.6%)</strong></td>
+<td class="num">62.4%</td>
+<td class="num">76.4%</td>
+<td class="num">74.1%</td>
+<td class="num">14.6%</td>
+<td class="num">0.238</td>
+<td class="num"><strong>0</strong></td>
+<td class="num"><strong>8.0 / 8.0 / 7.8</strong></td>
+</tr>
+<tr class="win">
+<td><strong><code>GRAIL-SC-SMC</code></strong> (Sentence-Aligned <code>K=3, B=6</code>)</td>
+<td class="num">18.6 tok/s</td>
+<td class="num"><strong>24.8% (98.8%)</strong></td>
+<td class="num"><strong>25.7%</strong></td>
+<td class="num">41.5%</td>
+<td class="num"><strong>2.7%</strong></td>
+<td class="num">11.8%</td>
+<td class="num"><strong>0.201</strong></td>
+<td class="num"><strong>0</strong></td>
+<td class="num"><strong>8.0 / 8.5 / 8.0</strong></td>
+</tr>
+</tbody></table></div>
+<p>On the 589-word chat systems essay (<code>chat_btrees_long</code>), <code>GRAIL-SC-SMC</code> scored blind judge <code>9 / 10 / 9</code> while sweeping <code>Desklib 2.4% / TMR 1.5% / ModernBERT 2.2% / Stem Echo 0.137 / anti = 0</code>; on <code>lit_boredom</code> (328w), it hit <code>98.8%</code> <code>Mesmer-9B</code> human, <code>1.5%</code> Desklib, <code>5.1%</code> ModernBERT, and Judge <code>9 / 9 / 9</code>.</p>
+<h3 id="6-5-zero-regression-verifiable-qa-parity-80-questions">6.5 Zero-Regression Verifiable QA Parity (80 Questions)</h3>
+<p>Comparing default <code>GRAIL</code> (<code>GrailConfig.goldilocks()</code>) against <code>min_p</code> (<code>T = 0.8, min_p = 0.05</code>) across 40 multi-step math problems and 40 verifiable factual QA questions scored by an exact-match parser:</p>
+<div class="table-scroll"><table class="data-table"><thead><tr>
+<th>Model (40 Math + 40 Factual QA)</th>
+<th>Sampler</th>
+<th class="num">Total Correct</th>
+<th class="num">Accuracy</th>
+<th class="num">Factual Slice</th>
+</tr></thead><tbody>
+<tr>
+<td><code>Qwen3.6-35B-A3B</code></td>
+<td><code>min_p</code></td>
+<td class="num">29 / 40</td>
+<td class="num">72.5%</td>
+<td class="num">19 / 20</td>
+</tr>
+<tr>
+<td><code>Qwen3.6-35B-A3B</code></td>
+<td><strong><code>GRAIL</code> (<code>goldilocks</code>)</strong></td>
+<td class="num"><strong>30 / 40</strong></td>
+<td class="num"><strong>75.0%</strong></td>
+<td class="num"><strong>19 / 20</strong></td>
+</tr>
+<tr>
+<td><code>Meta-Llama-3.1-8B-Instruct</code></td>
+<td><code>min_p</code></td>
+<td class="num">34 / 40</td>
+<td class="num">85.0%</td>
+<td class="num">19 / 20</td>
+</tr>
+<tr>
+<td><code>Meta-Llama-3.1-8B-Instruct</code></td>
+<td><code>GRAIL</code> (<code>goldilocks</code>)</td>
+<td class="num">33 / 40</td>
+<td class="num">82.5%</td>
+<td class="num">19 / 20</td>
+</tr>
+<tr class="win">
+<td><strong>Combined (80 Questions)</strong></td>
+<td><strong><code>GRAIL</code> vs. <code>min_p</code></strong></td>
+<td class="num"><strong>63 / 80 vs. 63 / 80</strong></td>
+<td class="num"><strong>78.8% (Exact Parity)</strong></td>
+<td class="num"><strong>38 / 40 (95.0%)</strong></td>
+</tr>
+</tbody></table></div>
+<h3 id="6-6-cross-architecture-stock-validation-clean-chat-sweep-ablations">6.6 Cross-Architecture Stock Validation, Clean Chat Sweep &amp; Ablations</h3>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/cross_arch_benchmark.svg" alt="Cross-Architecture Stock Benchmark" /></div>
+  <figcaption>FIG 04 // Cross-Architecture Stock Benchmark</figcaption>
+</figure>
+<p>Across 138 raw-document essays on four stock architectures (<code>Qwen3-4B</code>, <code>SmolLM2-1.7B</code>, <code>Inkling-2-Mini</code>, <code>Qwen3.6-35B-A3B</code>), <code>GRAIL</code> and <code>GRAIL-SC</code> cut <code>Desklib</code> AI scores by $50\text{–}79$ percentage points (<code>99.8% → 35.9%</code> on <code>Qwen3-4B</code>, <code>99.9% → 23.2%</code> on <code>SmolLM2-1.7B</code>, <code>73.0% → 22.4%</code> on <code>Inkling-2-Mini</code>, <code>99.5% → 20.5%</code> on <code>Qwen3.6-35B-A3B</code>) and cut morphological stem echo by $30\%\text{–}56\%$.</p>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/step89_stock_3encoder_sweep.svg" alt="Clean Chat-Mode 3-Encoder Sweep" /></div>
+  <figcaption>FIG 05 // Clean Chat-Mode 3-Encoder Sweep</figcaption>
+</figure>
+<p>In clean chat mode (<code>enable_thinking = False</code>), single-stream <code>GRAIL</code> reduced <code>Qwen3.6-35B-A3B</code> <code>Desklib</code> from <code>95.2% → 45.1%</code>, <code>TMR</code> from <code>35.7% → 3.4%</code>, and <code>ModernBERT</code> from <code>98.8% → 3.8%</code> (<code>GRAIL-SC</code>: <code>24.3% / 2.9% / 3.9%</code>, sweeping <code>798</code>-word B-trees to <code>4.3% / 1.6% / 1.4%</code>), and reduced <code>Gemma-4-12B-it</code> from <code>97.2% / 65.6% / 98.7%</code> to <code>57.3% / 32.7% / 37.3%</code> (<code>nom%</code> <code>5.1% → 3.0%</code>, <code>Stem Echo</code> <code>0.250 → 0.139</code>).</p>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/leave_one_out_ablation.svg" alt="Leave-One-Out Ablation" /></div>
+  <figcaption>FIG 06 // Leave-One-Out Ablation</figcaption>
+</figure>
+<p>A 56-essay leave-one-out ablation established that Subword Split ($13\times$ <code>Mesmer</code> drop when removed on <code>Artaud</code>), Stem Anti-Echo ($8\times$ <code>Mesmer</code> drop, $+27\%\text{–}41\%$ stem echo), and Opening Forks ($+14.2\text{ pp}$ <code>Desklib</code> on <code>Qwen3-4B</code>) are universally load-bearing. <code>Cliff-Flip + PhaVE-XTC</code> showed a phase split: removing it hurts collapsed stock RLHF (<code>+16.4 pp</code> Desklib on <code>Qwen3-4B</code>), while gating it off on expressive prose (<code>Artaud</code>, $&gt;5$-nat mass $\ge 15\%$) lifts <code>Mesmer</code> $2.9\times$ ($7.9\% \to 22.8\%$), motivating <code>adaptive_cliff_xtc = True</code>.</p>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/goldilocks_thermostat_sweep.svg" alt="Goldilocks Thermostat Sweep" /></div>
+  <figcaption>FIG 07 // Goldilocks Thermostat Sweep</figcaption>
+</figure>
+<p>In our 24-essay thermostat sweep on <code>Artaud</code>, <code>GrailConfig.goldilocks()</code> (<code>flat_temp_boost = 0.20</code>, <code>hot_temp_cool = 0.12</code>, <code>kl_budget = 0.24</code>) reached <code>4/4 Slop = 1.000</code>, <code>4/4 anti = 0</code>, <code>Desklib = 0.7%</code>, <code>TMR = 1.9%</code>, technical <code>ModernBERT = 1.6%</code>, and peak <code>Mesmer = 97.2%</code> human (<code>963w</code>). Negative findings: aggressive <code>flat_temp_boost = 0.32</code> and forced short-sentence injection (<code>bursty_cadence</code>) collapsed <code>Mesmer</code> from $54.9\% \to 1.7\%\text{–}1.9\%$ and were excluded.</p>
+<h3 id="6-7-fine-tuned-weights-artaud-grail-long-horizon-verification-1-000-words">6.7 Fine-Tuned Weights: <code>Artaud + GRAIL</code> &amp; Long-Horizon Verification (<code>1,000+</code> Words)</h3>
+<p>When paired with stylistically fine-tuned weights (<code>Artaud</code>, trained from <code>Inkling-2-Mini</code>) whose distribution retains rare syntax and vocabulary, single-stream <code>GRAIL</code> eliminates self-echo at <strong><code>54.0 tok/s</code></strong> and clears all four detectors simultaneously:</p>
+<div class="table-scroll"><table class="data-table"><thead><tr>
+<th>Transcript (<code>Artaud</code>, Fine-Tuned <code>Inkling-2-Mini</code>)</th>
+<th>Sampler</th>
+<th class="num">Words</th>
+<th class="num">Speed</th>
+<th class="num">Mesmer Human</th>
+<th class="num">Desklib AI%</th>
+<th class="num">TMR AI%</th>
+<th class="num">ModernBERT AI%</th>
+<th class="num">Stem Echo</th>
+</tr></thead><tbody>
+<tr>
+<td><i>On Keeping Old Notebooks</i></td>
+<td><code>min_p</code> (<code>T=0.8, min_p=0.05</code>)</td>
+<td class="num">477</td>
+<td class="num">51.2 tok/s</td>
+<td class="num">0.0%</td>
+<td class="num">77.2%</td>
+<td class="num">97.8%</td>
+<td class="num">98.7%</td>
+<td class="num">0.322</td>
+</tr>
+<tr>
+<td><i>On Keeping Old Notebooks</i></td>
+<td><strong>Standard <code>GRAIL</code></strong></td>
+<td class="num">450</td>
+<td class="num"><strong>54.0 tok/s</strong></td>
+<td class="num"><strong>28.2%</strong></td>
+<td class="num"><strong>13.2%</strong></td>
+<td class="num"><strong>11.4%</strong></td>
+<td class="num"><strong>1.4%</strong></td>
+<td class="num"><strong>0.114</strong></td>
+</tr>
+<tr>
+<td><i>The Geometry of Self-Echo</i></td>
+<td><code>min_p</code> (<code>T=0.8, min_p=0.05</code>)</td>
+<td class="num">457</td>
+<td class="num">51.4 tok/s</td>
+<td class="num">0.0%</td>
+<td class="num">99.8%</td>
+<td class="num">56.2%</td>
+<td class="num">99.0%</td>
+<td class="num">0.328</td>
+</tr>
+<tr>
+<td><i>The Geometry of Self-Echo</i></td>
+<td><strong>Standard <code>GRAIL</code></strong></td>
+<td class="num">348</td>
+<td class="num"><strong>54.0 tok/s</strong></td>
+<td class="num">0.0%</td>
+<td class="num"><strong>0.7%</strong></td>
+<td class="num"><strong>1.7%</strong></td>
+<td class="num"><strong>1.5%</strong></td>
+<td class="num"><strong>0.222</strong></td>
+</tr>
+<tr>
+<td><i>Airport Lounges</i> (Long-Form)</td>
+<td><strong>Standard <code>GRAIL</code></strong></td>
+<td class="num">807</td>
+<td class="num">23.6 tok/s*</td>
+<td class="num"><strong>96.5%</strong></td>
+<td class="num"><strong>0.2%</strong></td>
+<td class="num"><strong>1.7%</strong></td>
+<td class="num"><strong>2.9%</strong></td>
+<td class="num"><strong>0.103</strong></td>
+</tr>
+</tbody></table></div>
+<p><i>*Measured prior to the single-sync MLX kernel rewrite; single-stream <code>GRAIL</code> on <code>Artaud</code> runs at <code>54.0 tok/s</code> under <code>v0.14.0</code>.</i></p>
+<p>On $1{,}000+$-word runs past Pangram 4.1&#x27;s high-accuracy threshold, <code>Artaud + GRAIL</code> scored <strong><code>100% HUMAN</code></strong> on live Pangram 4.1 (<code>1,098w</code>: <code>Mesmer 47.3% / Desklib 0.1% / TMR 1.4% / ModernBERT 1.6% / Slop 1.000</code>) and <strong><code>96% HUMAN</code></strong> on <code>1,075w</code> (<code>91.9%</code> <code>Mesmer</code> human).</p>
+<h3 id="6-8-cross-family-mechanistic-diagnostics-final-layer-tail-collapse-clause-start-wave">6.8 Cross-Family Mechanistic Diagnostics: Final-Layer Tail Collapse &amp; Clause-Start Wave</h3>
+<figure class="draft-fig">
+  <div class="plate-frame"><img src="assets/layer_collapse_and_surprisal_wave.svg" alt="Cross-Family Final-Layer Tail Collapse and Clause-Start Surprisal Wave" /></div>
+  <figcaption>FIG 08 // Cross-Family Final-Layer Tail Collapse and Clause-Start Surprisal Wave</figcaption>
+</figure>
+<ol>
+<li><strong>Cross-Family Final-Layer Tail Collapse:</strong> Projecting intermediate hidden states through <code>norm + lm_head</code> confirms the same mechanism across two unrelated families:<ul><li><strong><code>Qwen3-4B-Instruct</code> (36 layers):</strong> Through Layer 32 ($89\%$ depth), chat mode holds $H = 2.74$ and $13.89\%$ $&gt;5$-nat mass (vs. $8.58\%$ for document mode). Across layers $32 \to 35$, chat entropy drops $18\times$ ($2.74 \to 0.15$) and $&gt;5$-nat mass drops <strong>$50\times$</strong> ($13.89\% \to 0.28\%$ vs. $16.26\%$ in document mode).</li><li><strong><code>Gemma-4-12B-it</code> (48 layers):</strong> Through Layer 46 ($98\%$ depth), chat mode holds $H = 2.861$ and $18.17\%$ $&gt;5$-nat mass. Inside <strong>Layer 47 alone</strong>, chat-RLHF crushes $&gt;5$-nat mass <strong>$107\times$</strong> down to $0.17\%$ ($H = 0.718$, $63\times$ below document mode&#x27;s $10.69\%$).</li><li><strong>Negative Controls (KV Masking &amp; Residual Damping):</strong> Zeroing <code>&lt;|im_start|&gt;assistant</code> / <code>&lt;|turn&gt;model</code> KV entries after prefill left chat <code>Mesmer</code> at $0.0\%$ on both <code>Qwen3.6</code> (DeltaNet + attention) and <code>Gemma-4</code> (pure attention). Bluntly damping the final-layer residual delta ($h_{L-3} + 0.65(h_L - h_{L-3})$) dropped <code>Gemma-4</code> <code>TMR</code> to $2.4\%$ and <code>ModernBERT</code> to $1.7\%$, yet verbatim inspection exposed multilingual token leakage (<i>&quot;sistema&#x27;buffer... bloques... velocidad... struttura... leitura&quot;</i>). Similarly, subtracting the top final-layer SVD shift direction ($85.8\%$ variance on <code>Qwen3.6</code>) lifted token-0 chat tail from $4.2\% \to 13.3\%$ while leaving chat <code>Mesmer</code> at $0.0\%$. These controls confirm that the final layer couples RLHF peak-sharpening with language alignment and establish logit-space contrastive subtraction (<code>GRAIL-SC</code>) as the clean zero-hook intervention.</li></ul></li>
+<li><strong>Clause-Position Surprisal Wave:</strong> Pre-2020 human technical essays ($n = 8$) exhibit a $+0.97$-nat surprisal peak at clause starts (<code>3.69</code> at positions <code>0–2</code> vs. <code>2.72</code> mid-clause). Stock <code>GRAIL-SC</code> matches human mean ($2.92$ vs. $2.88$), std ($3.16$ vs. $3.10$), and $&gt;5$-nat share ($22.6\%$ vs. $22.2\%$) within $1.1\%$, while <code>min_p</code> stays $\approx 0.8\text{–}1.0$ nats too flat across all clause positions.</li>
+</ol>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="7-limitations-the-radon-nikodym-support-collapse-boundary">
+<h2>7. Limitations: The Radon–Nikodym Support-Collapse Boundary</h2>
+<p>Pure logit-space sampling has a sharp mathematical boundary:</p>
+<ol>
+<li><strong>Chat-Role Support Collapse:</strong> Even exact token-level Bayesian inversion guided directly by <code>Mesmer-9B</code> across $192$ forks in $184$ words left an untuned chat model at $0.0\%$ human because chat-role conditioning drives human-syntax support near zero ($0 \times \infty = 0$). In clean chat mode on stock <code>Qwen3.6</code> and <code>Gemma-4</code>, GRAIL sweeps encoder detectors and wins blind preference (<code>7W–1L</code> / <code>8W–4L</code>), while <code>Mesmer-9B</code> remains near $0\%$ until chat-role framing is stripped (Cross-Frame <code>GRAIL-SC</code> $\to 47.0\%$ mean across 12 domains on <code>Qwen3.6</code>).</li>
+<li><strong>2026 Synthetic Pretraining Saturation:</strong> Prompting a raw, zero-RLHF 2026 base model (<code>gemma-4-12B</code>) on a systems topic spontaneously produced <i>&quot;In this blog post, we&#x27;ll explore... Conclusion... FAQ Section&quot;</i> ($0.0\%$ <code>Mesmer</code>, $99.6\%$ <code>Desklib</code>). Once synthetic 2023–2026 explainers saturate pretraining itself, no zero-weight reweighting of the support can synthesize absent pre-2020 prose distributions; full four-detector clearance on technical essays then requires weight-level restoration (<code>Artaud</code>), which single-stream <code>GRAIL</code> amplifies cleanly at <code>54.0 tok/s</code>.</li>
+<li><strong>Multi-Stream Compute Tradeoffs:</strong> Single-stream <code>GRAIL</code> runs at $40.2\text{ tok/s}$ ($99.3\%$ of <code>min_p</code>, <code>0.18 ms/tok</code> on MLX; <code>3.19 ms/tok</code> on PyTorch MPS), and <code>Tiny-Draft Sparse Contrast</code> runs at $51.6\text{ tok/s}$ ($39.2\text{ tok/s}$ with <code>3 × 28</code> S1 fork). Full-length <code>B = 4</code> <code>GRAIL-SMC</code> ($20.5\text{ tok/s}$) and <code>K = 3, B = 6</code> <code>GRAIL-SC-SMC</code> ($18.6\text{ tok/s}$) remain bandwidth-bound on 256-expert MoE models, making <code>Fast-SMC</code> (<code>36.3 tok/s</code>) and <code>Tiny-Draft + S1 Fork</code> (<code>39.2 tok/s</code>) the practical production operating points.</li>
+</ol>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="8-conclusion">
+<h2>8. Conclusion</h2>
+<p>Separating intra-word spelling from word-start tail selection, bounding geometric anti-echo inside a Fisher-Rao KL ball, and subtracting aligned chat priors under an asymmetric plausibility gate resolves long-horizon repetition and tail collapse at <code>0.18 ms/tok</code> single-stream overhead (<code>99.3%</code> native <code>min_p</code> throughput) with exact <code>63/80</code> QA parity. The Radon–Nikodym support-collapse boundary characterizes what logit-space sampling can recover on stock weights and where fine-tuned weights (such as <code>Artaud</code>) unlock full four-detector clearance. The <code>grail-sampler</code> package is MIT-licensed with a single <code>numpy</code> core dependency, lazy PyTorch and MLX backends, multi-turn <code>reset_turn()</code>, exact speculative <code>verify_draft_batch()</code>, the <code>grail-demo</code> CLI, and tested adapters for HuggingFace, MLX, oMLX, vLLM, SGLang, and native C++17 <code>llama.cpp</code>.</p>
+</section>
+
+        <hr class="draft-cut" />
+
+        <section id="references">
+<h2>References</h2>
+<ul>
+<li>Amari, S. (2016). <i>Information Geometry and Its Applications</i>. Springer.</li>
+<li>Hewitt, J., Manning, C. D., &amp; Liang, P. (2022). Truncation Sampling as Language Model Desmoothing. <i>Findings of EMNLP</i>.</li>
+<li>Holtzman, A., Buys, J., Du, L., Forbes, M., &amp; Choi, Y. (2020). The Curious Case of Neural Text Degeneration. <i>ICLR</i>.</li>
+<li>Leviathan, Y., Kalman, M., &amp; Matias, Y. (2023). Fast Inference from Transformers via Speculative Decoding. <i>ICML</i>.</li>
+<li>Li, X. L., Holtzman, A., Fried, D., Liang, P., Eisner, J., Hashimoto, T., Zettlemoyer, L., &amp; Lewis, M. (2023). Contrastive Decoding: Open-ended Text Generation as Optimization. <i>ACL</i>.</li>
+<li>Meister, C., Pimentel, T., Wiher, G., &amp; Cotterell, R. (2023). Locally Typical Sampling. <i>TACL</i>.</li>
+<li>Nguyen, M., Baker, A., Neo, C., Roush, A., Kirsch, A., &amp; Shwartz-Ziv, R. (2024). Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs. <i>arXiv:2407.01082</i>.</li>
+<li>O&#x27;Brien, S., &amp; Lewis, M. (2023). Contrastive Decoding Improves Reasoning in Large Language Models. <i>arXiv:2309.09117</i>.</li>
+<li>Shi, W., Han, X., Lewis, M., Tsvetkov, Y., Zettlemoyer, L., &amp; Yih, W. (2024). Trusting Your Evidence: Hallucinate Less with Context-Aware Decoding. <i>NAACL</i>.</li>
+</ul>
+</section>
+        </article>
+      </div>
+
+      <hr class="draft-cut" data-rank="2" />
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap foot-inner">
+      <div class="foot-note">
+        GRAIL (grail-sampler v0.14.0) // Draft rubrication via illum // MIT License // David Torcivia
+      </div>
+      <div class="foot-links">
+        <a href="index.html">Overview</a>
+        <a href="samples.html">10 Samples</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+  <script type="module" src="rubric.js"></script>
+  <script>
+    window.addEventListener("load", function () {
+      if (typeof window.renderMathInElement === "function") {
+        window.renderMathInElement(document.getElementById("paper-body"), {
+          delimiters: [
+            { left: "$$", right: "$$", display: true },
+            { left: "$", right: "$", display: false }
+          ],
+          throwOnError: false
+        });
+        if (window.redrawRubric) window.redrawRubric("still");
+      }
+    });
+  </script>
+</body>
+</html>

@@ -974,6 +974,34 @@ pre.code code {
   border-bottom: 1px solid var(--rule-strong);
 }
 
+/* ── Technical Paper Page (paper.html) ─────────────────────────── */
+.paper-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--ink-dim);
+  margin: 0 0 24px;
+}
+.paper-meta a { color: var(--accent); }
+.paper-meta a:hover { text-decoration: underline; }
+.math-block {
+  overflow-x: auto;
+  padding: 6px 0;
+  margin: 14px 0;
+}
+.docs-body .table-scroll {
+  margin: 16px 0 22px;
+}
+.docs-body .data-table {
+  font-size: 0.76rem;
+}
+.docs-body .data-table td,
+.docs-body .data-table th {
+  padding: 8px 9px;
+}
+
 /* ── Footer ────────────────────────────────────────────────────── */
 footer {
   padding: 18px 0 44px;
