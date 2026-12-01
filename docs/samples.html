@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>10 Full Side-by-Side Samples — GRAIL Sampler</title>
+  <meta name="description" content="Ten full-length unedited side-by-side prose comparisons of min_p vs GRAIL across Qwen3.6-35B, Gemma-4-12B-it, and Meta-Llama-3.1-8B-Instruct." />
+  <link rel="stylesheet" href="style.css" />
+  <script src="theme.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">GRAIL <span class="brand-ver">v0.14.0</span></a>
+      <nav class="nav">
+        <a href="index.html">Overview</a>
+        <a href="samples.html" class="active">10 Full Samples</a>
+        <a href="docs.html">Documentation</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+        <button id="theme-toggle" class="theme-btn" type="button" onclick="toggleTheme()">Dark</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" style="padding-bottom: 32px;">
+      <div class="container">
+        <p class="eyebrow">Anthology · 10 Full-Length Unedited Comparisons</p>
+        <h1>Full side-by-side transcripts.</h1>
+        <p class="lead">
+          Ten complete multi-paragraph outputs (245–589 words each) across literary essays, systems engineering,
+          biological science, observational prose, and craft writing on three unmodified public model families:
+          <code>Qwen3.6-35B-A3B</code>, <code>Gemma-4-12B-it</code>, and <code>Meta-Llama-3.1-8B-Instruct</code>.
+          Every GRAIL transcript is paired verbatim with the exact <code>min_p</code> baseline on the same model and prompt.
+        </p>
+
+        <div class="controls-bar">
+          <div class="pill-group" id="domain-filters">
+            <button class="pill active" type="button" data-domain="all">All Domains (10)</button>
+            <button class="pill" type="button" data-domain="literary">Literary &amp; Observation</button>
+            <button class="pill" type="button" data-domain="systems">Systems Engineering</button>
+            <button class="pill" type="button" data-domain="science">Science</button>
+            <button class="pill" type="button" data-domain="essay">Personal &amp; Craft Essay</button>
+          </div>
+          <div class="pill-group" id="model-filters">
+            <button class="pill active" type="button" data-model="all">All Models</button>
+            <button class="pill" type="button" data-model="qwen36">Qwen3.6-35B</button>
+            <button class="pill" type="button" data-model="gemma4">Gemma-4-12B-it</button>
+            <button class="pill" type="button" data-model="llama3">Llama-3.1-8B</button>
+          </div>
+          <div class="pill-group">
+            <button class="pill active" type="button" id="view-side">Side by Side</button>
+            <button class="pill" type="button" id="view-reader">Reader View</button>
+          </div>
+        </div>
+
+        <div class="jump-list" id="jump-list"></div>
+      </div>
+    </section>
+
+    <section style="padding-top: 28px;">
+      <div class="container">
+        <div id="anthology-host"></div>
+        <p style="font-size: 0.84rem; color: var(--muted); max-width: 78ch;">
+          Note: All transcripts are verbatim outputs from unmodified public checkpoints. Where a run hit its fixed token
+          budget mid-sentence, only the incomplete trailing fragment is trimmed to the last complete sentence for
+          readability; all detector and judge metrics reflect the raw unedited output.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>GRAIL (<code>grail-sampler</code>) &middot; MIT License &middot; David Torcivia</div>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="docs.html">Documentation</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="samples.js"></script>
+  <script>
+    (function () {
+      var allSamples = window.GRAIL_SAMPLES || [];
+      var curDomain = "all";
+      var curModel = "all";
+      var readerMode = false;
+
+      var jumpHost = document.getElementById("jump-list");
+      var host = document.getElementById("anthology-host");
+
+      function render() {
+        var filtered = allSamples.filter(function (s) {
+          var okD = curDomain === "all" || s.domainTag === curDomain;
+          var okM = curModel === "all" || s.modelTag === curModel;
+          return okD && okM;
+        });
+
+        jumpHost.textContent = "";
+        host.textContent = "";
+
+        if (!filtered.length) {
+          var empty = document.createElement("p");
+          empty.textContent = "No samples match that domain and model filter.";
+          host.appendChild(empty);
+          return;
+        }
+
+        filtered.forEach(function (s, idx) {
+          var a = document.createElement("a");
+          a.className = "jump-item";
+          a.href = "#" + s.id;
+          var jt = document.createElement("div");
+          jt.className = "j-top";
+          jt.textContent = (idx + 1) + ". " + s.domain;
+          var jti = document.createElement("div");
+          jti.className = "j-title";
+          jti.textContent = s.title;
+          var jm = document.createElement("div");
+          jm.className = "j-meta";
+          jm.textContent = s.model + " · " + s.mode;
+          a.appendChild(jt);
+          a.appendChild(jti);
+          a.appendChild(jm);
+          jumpHost.appendChild(a);
+
+          var card = document.createElement("article");
+          card.className = "sample-card";
+          card.id = s.id;
+
+          var head = document.createElement("div");
+          head.className = "sample-head";
+          var tb = document.createElement("div");
+          tb.className = "sample-title-block";
+          var kicker = document.createElement("div");
+          kicker.className = "sample-kicker";
+          kicker.textContent = s.domain + " · " + s.model;
+          var h3 = document.createElement("h3");
+          h3.textContent = s.title;
+          tb.appendChild(kicker);
+          tb.appendChild(h3);
+          var perma = document.createElement("a");
+          perma.className = "sample-model";
+          perma.href = "#" + s.id;
+          perma.textContent = "#" + s.id;
+          head.appendChild(tb);
+          head.appendChild(perma);
+          card.appendChild(head);
+
+          var cols = document.createElement("div");
+          cols.className = "sample-columns" + (readerMode ? " reader-mode" : "");
+
+          var colBase = document.createElement("div");
+          colBase.className = "sample-col col-base";
+          var lb = document.createElement("div");
+          lb.className = "col-label is-base";
+          var sb = document.createElement("strong");
+          sb.textContent = s.baseNote;
+          lb.appendChild(sb);
+          var mb = document.createElement("div");
+          mb.className = "metrics-row";
+          renderMetricPills(mb, s.baseMetrics, true);
+          var pb = document.createElement("div");
+          pb.className = "prose";
+          renderProseParagraphs(pb, s.baseText);
+          colBase.appendChild(lb);
+          colBase.appendChild(mb);
+          colBase.appendChild(pb);
+
+          var colGrail = document.createElement("div");
+          colGrail.className = "sample-col col-grail";
+          var lg = document.createElement("div");
+          lg.className = "col-label is-grail";
+          var sg = document.createElement("strong");
+          sg.textContent = s.mode;
+          lg.appendChild(sg);
+          var mg = document.createElement("div");
+          mg.className = "metrics-row";
+          renderMetricPills(mg, s.grailMetrics, false);
+          var pg = document.createElement("div");
+          pg.className = "prose";
+          renderProseParagraphs(pg, s.grailText);
+          colGrail.appendChild(lg);
+          colGrail.appendChild(mg);
+          colGrail.appendChild(pg);
+
+          cols.appendChild(colBase);
+          cols.appendChild(colGrail);
+          card.appendChild(cols);
+          host.appendChild(card);
+        });
+      }
+
+      document.querySelectorAll("#domain-filters .pill").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          curDomain = btn.getAttribute("data-domain");
+          document.querySelectorAll("#domain-filters .pill").forEach(function (b) {
+            b.classList.toggle("active", b === btn);
+          });
+          render();
+        });
+      });
+      document.querySelectorAll("#model-filters .pill").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          curModel = btn.getAttribute("data-model");
+          document.querySelectorAll("#model-filters .pill").forEach(function (b) {
+            b.classList.toggle("active", b === btn);
+          });
+          render();
+        });
+      });
+
+      var btnSide = document.getElementById("view-side");
+      var btnReader = document.getElementById("view-reader");
+      btnSide.addEventListener("click", function () {
+        readerMode = false;
+        btnSide.classList.add("active");
+        btnReader.classList.remove("active");
+        render();
+      });
+      btnReader.addEventListener("click", function () {
+        readerMode = true;
+        btnReader.classList.add("active");
+        btnSide.classList.remove("active");
+        render();
+      });
+
+      render();
+      if (window.location.hash) {
+        var target = document.getElementById(window.location.hash.slice(1));
+        if (target) target.scrollIntoView();
+      }
+    })();
+  </script>
+</body>
+</html>

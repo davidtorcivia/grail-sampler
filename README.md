@@ -1,5 +1,6 @@
 # GRAIL (`grail-sampler`)
 
+[![PyPI](https://img.shields.io/pypi/v/grail-sampler)](https://pypi.org/project/grail-sampler/)
 [![CI](https://github.com/davidtorcivia/grail-sampler/actions/workflows/ci.yml/badge.svg)](https://github.com/davidtorcivia/grail-sampler/actions/workflows/ci.yml)
 [![Demo](https://img.shields.io/badge/Live%20Samples-GitHub%20Pages-1d5b4c)](https://davidtorcivia.github.io/grail-sampler/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -86,13 +87,11 @@ See [`samples/side_by_side_comparisons.md`](samples/side_by_side_comparisons.md)
 `grail_sampler` keeps its core zero-dependency and imports PyTorch or MLX lazily:
 
 ```bash
-# Install directly from GitHub (or editable local checkout)
-pip install "grail-sampler[torch] @ git+https://github.com/davidtorcivia/grail-sampler.git"
-pip install "grail-sampler[mlx] @ git+https://github.com/davidtorcivia/grail-sampler.git"
+# PyTorch / HuggingFace / vLLM / llama-cpp-python / SGLang
+pip install "grail-sampler[torch]"
 
-# Local editable install
-pip install -e ".[torch]"
-pip install -e ".[mlx]"
+# Apple Silicon MLX / oMLX
+pip install "grail-sampler[mlx]"
 ```
 
 ---

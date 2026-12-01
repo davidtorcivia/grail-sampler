@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Documentation &amp; API Reference — GRAIL Sampler</title>
+  <meta name="description" content="Installation, CLI, PyTorch/HuggingFace, Apple Silicon MLX, C++17 llama.cpp, vLLM, presets, and API reference for grail-sampler." />
+  <link rel="stylesheet" href="style.css" />
+  <script src="theme.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">GRAIL <span class="brand-ver">v0.14.0</span></a>
+      <nav class="nav">
+        <a href="index.html">Overview</a>
+        <a href="samples.html">10 Full Samples</a>
+        <a href="docs.html" class="active">Documentation</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+        <button id="theme-toggle" class="theme-btn" type="button" onclick="toggleTheme()">Dark</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="docs-layout">
+      <aside class="docs-sidebar">
+        <h4>Documentation</h4>
+        <ul>
+          <li><a href="#install">1. Installation</a></li>
+          <li><a href="#cli">2. CLI (<code>grail-demo</code>)</a></li>
+          <li><a href="#pytorch">3. PyTorch &amp; HuggingFace</a></li>
+          <li><a href="#mlx">4. Apple Silicon MLX</a></li>
+          <li><a href="#multiturn-spec">5. Multi-Turn &amp; Speculative</a></li>
+          <li><a href="#presets">6. Presets &amp; Config</a></li>
+          <li><a href="#engines-ref">7. Engine Integrations</a></li>
+          <li><a href="#hygiene">8. Model Guide &amp; Limits</a></li>
+        </ul>
+      </aside>
+
+      <div class="docs-content">
+        <section id="install">
+          <p class="eyebrow">Getting Started</p>
+          <h1>Documentation &amp; API Reference</h1>
+          <p>
+            <code>grail-sampler</code> keeps its core zero-dependency beyond <code>numpy</code> and imports PyTorch or
+            Apple Silicon MLX lazily, so installations only need the backend you run.
+          </p>
+          <pre class="code-block"><code># PyTorch / HuggingFace / vLLM / llama-cpp-python / SGLang
+pip install "grail-sampler[torch]"
+
+# Apple Silicon MLX / oMLX
+pip install "grail-sampler[mlx]"
+
+# Both backends
+pip install "grail-sampler[all]"</code></pre>
+          <div class="callout">
+            <strong>Golden rule across every engine:</strong> Always disable downstream tail clipping
+            (<code>temperature=1.0, top_p=1.0, top_k=0, min_p=0.0, repeat_penalty=1.0</code>) when GRAIL is attached
+            so the engine does not re-clip GRAIL's unclipped word-boundary tail.
+          </div>
+        </section>
+
+        <section id="cli">
+          <p class="eyebrow">Command Line</p>
+          <h2>Zero-Friction CLI (<code>grail-demo</code>)</h2>
+          <p>
+            Installing <code>grail-sampler</code> registers the <code>grail-demo</code> console script for side-by-side
+            <code>min_p</code> vs. GRAIL runs on any local or HuggingFace model across MLX and PyTorch.
+          </p>
+          <pre class="code-block"><code># Cross-Frame GRAIL-SC vs. min_p on Apple Silicon MLX
+grail-demo \
+  --model mlx-community/Qwen3.6-35B-A3B-4bit \
+  --prompt "Explain how wild yeast, hydration, and acid balance shape sourdough crumb and flavor." \
+  --mode cross-frame \
+  --compare-minp
+
+# Tiny-Draft Sparse Contrast (40-52 tok/s on MLX; also works on PyTorch with --backend torch)
+grail-demo \
+  --model mlx-community/Qwen3.6-35B-A3B-4bit \
+  --draft-model mlx-community/Qwen3-0.6B-4bit \
+  --prompt "Write a literary essay on the uses of boredom in everyday life." \
+  --mode cross-frame \
+  --no-fork \
+  --compare-minp
+
+# Strictly chat-turn models (Gemma-4-12B-it, Meta-Llama-3.1-8B-Instruct)
+grail-demo \
+  --model mlx-community/gemma-4-12B-it-4bit \
+  --prompt "Describe the acoustics of an empty concrete parking garage at night." \
+  --mode in-turn \
+  --compare-minp</code></pre>
+        </section>
+
+        <section id="pytorch">
+          <p class="eyebrow">PyTorch / HuggingFace</p>
+          <h2>Single-Stream, Batched <code>B=2</code> &amp; Sparse Draft-Contrast</h2>
+          <p>
+            Use <code>GrailLogitsProcessor</code> directly inside <code>model.generate()</code>, or call
+            <code>generate_sc()</code> / <code>generate_draft_sc()</code> for one-line contrastive decoding on CPU,
+            CUDA, or Apple MPS (no <code>accelerate</code> required).
+          </p>
+
+          <h3>Single-Stream Drop-In Processor</h3>
+          <pre class="code-block"><code>import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from grail_sampler import GrailConfig, GrailLogitsProcessor
+
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-4B-Instruct-2507")
+dev = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-4B-Instruct-2507", dtype=torch.float16).to(dev)
+
+prompt = "Why B-Trees Still Beat LSM-Trees on Read-Heavy Workloads\n\n"
+inputs = tok(prompt, return_tensors="pt").to(dev)
+
+proc = GrailLogitsProcessor(
+    tokenizer=tok,
+    lm_head_weight=model.get_output_embeddings().weight,
+    prompt_text=prompt,
+    cfg=GrailConfig.goldilocks(),
+    proj_dim=128,  # 128-dim FP16 semantic table (~3.19 ms/tok on Apple MPS)
+)
+
+out = model.generate(
+    **inputs,
+    do_sample=True,
+    temperature=1.0,
+    top_p=1.0,
+    top_k=0,
+    logits_processor=[proc],
+    max_new_tokens=512,
+)
+print(tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True))</code></pre>
+
+          <h3>One-Line Batched <code>B=2</code> <code>generate_sc()</code></h3>
+          <pre class="code-block"><code>from grail_sampler import GrailSCConfig, build_cross_frame_prompts, generate_sc
+
+user_q = "Explain why B-trees still beat LSM-trees on read-heavy workloads."
+_, pos_ids, neg_ids = build_cross_frame_prompts(tok, user_q, neg_style="chat_textbook")
+
+res = generate_sc(
+    model, tok, pos_ids, neg_ids,
+    prompt_text=user_q,
+    cfg=GrailSCConfig.stock_technical(),
+    max_new_tokens=512,
+)
+print(res["text"])</code></pre>
+
+          <h3>Cross-Size / Cross-Tokenizer <code>generate_draft_sc()</code></h3>
+          <pre class="code-block"><code>from grail_sampler import GrailSCConfig, build_cross_frame_prompts, generate_draft_sc
+
+_, pos_ids, _ = build_cross_frame_prompts(tok_large, user_q, neg_style="chat_textbook")
+_, _, neg_ids = build_cross_frame_prompts(tok_small, user_q, neg_style="chat_textbook")
+
+res = generate_draft_sc(
+    model_large, tok_large, pos_ids,
+    model_small, tok_small, neg_ids,
+    prompt_text=user_q,
+    cfg=GrailSCConfig.stock_technical(),
+    sparse_draft=True,   # Zero-sync syntax-gated skipping (~35% fewer draft passes)
+    max_skip_chunk=2,
+    max_new_tokens=512,
+)
+print(res["tok_s"], res["draft_skip_pct"], res["text"])</code></pre>
+        </section>
+
+        <section id="mlx">
+          <p class="eyebrow">Apple Silicon MLX</p>
+          <h2>Native Metal Execution &amp; Tiny-Draft Sparse Contrast</h2>
+          <p>
+            On Apple Silicon, <code>GrailSampler</code> and <code>GrailSCSampler</code> execute inside a single Metal
+            synchronization per token with compiled prestep/finalizer kernels and native KV/DeltaNet fork rewind.
+          </p>
+          <pre class="code-block"><code>import dataclasses
+import mlx.core as mx
+from mlx_lm import load
+from grail_sampler import (
+    GrailSCConfig,
+    GrailSCSampler,
+    build_cross_frame_prompts,
+    dequant_lm_head_norm,
+    make_draft_sc_stepper,
+)
+
+m_pos, tok_pos = load("mlx-community/Qwen3.6-35B-A3B-4bit")
+m_neg, tok_neg = load("mlx-community/Qwen3-0.6B-4bit")
+lm_pos = m_pos.language_model if hasattr(m_pos, "language_model") else m_pos
+lm_neg = m_neg.language_model if hasattr(m_neg, "language_model") else m_neg
+lm_norm = dequant_lm_head_norm(lm_pos.lm_head, dtype=mx.float16, proj_dim=128)
+
+user_q = "Explain how synaptic downscaling during slow-wave sleep restores cortical signal-to-noise."
+title = "Synaptic Downscaling During Slow-Wave Sleep"
+_, pos_ids, _ = build_cross_frame_prompts(tok_pos, user_q, title_hint=title, neg_style="chat_textbook")
+_, _, neg_ids = build_cross_frame_prompts(tok_neg, user_q, title_hint=title, neg_style="chat_textbook")
+
+zp0, zn0, step_both, snap, rollback = make_draft_sc_stepper(
+    lm_pos, tok_pos, pos_ids, lm_neg, tok_neg, neg_ids,
+    sparse_draft=True, max_skip_chunk=2,
+)
+cfg = dataclasses.replace(
+    GrailSCConfig.stock_technical(),
+    opening_alpha_boost=0.45,
+    s1_branches=3, s1_tokens=28, max_p_forks=0,  # 39.2 tok/s Pareto S1 fork (10W-2L A/B)
+)
+res = GrailSCSampler(tok_pos, lm_norm).generate(
+    pos_ids, neg_ids, user_q, None, None, snap, rollback,
+    cfg=cfg, max_new=512, title_hint=title, step_both=step_both, prefilled=(zp0, zn0),
+)
+print(res["tok_s"], res["text"])</code></pre>
+        </section>
+
+        <section id="multiturn-spec">
+          <p class="eyebrow">Production Serving</p>
+          <h2>Multi-Turn Chat &amp; Speculative / MTP Verification</h2>
+
+          <h3>Multi-Turn Chat (<code>reset_turn()</code> / <code>reset_turn_state()</code>)</h3>
+          <p>
+            Between assistant turns in a long chat session, call <code>proc.reset_turn(new_prompt_text=...)</code>
+            (PyTorch) or <code>sampler.reset_turn_state(state)</code> (MLX). This clears sentence length, quote parity,
+            and antithesis state while keeping long-horizon stem and embedding anti-echo memory intact across turns.
+          </p>
+
+          <h3>Speculative &amp; Multi-Token Prediction (<code>verify_draft_batch()</code>)</h3>
+          <p>
+            Given <code>target_logits_seq</code> of shape <code>[K + 1, V]</code> from one parallel target forward pass
+            and <code>K</code> draft tokens (plus optional <code>draft_probs_seq [K, V]</code>),
+            <code>verify_draft_batch()</code> runs exact Leviathan-et-al. rejection sampling sequentially through GRAIL's
+            stateful logit transform, advancing internal state only for accepted tokens and sampling the exact residual
+            bonus token on rejection:
+          </p>
+          <pre class="code-block"><code># PyTorch GrailLogitsProcessor (stateful)
+accepted_ids, bonus_token, n_accepted = proc.verify_draft_batch(
+    target_logits_seq,      # [K + 1, V]
+    draft_ids,              # list[int] of length K
+    draft_probs_seq=q_seq,  # optional [K, V]; omit for deterministic greedy/MTP drafts
+)
+
+# MLX GrailSampler (stateless: pass explicit state, q_basis, cfg, rng)
+accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
+    target_logits_seq, draft_ids, state, q_basis, cfg, rng, draft_probs_seq=q_seq,
+)</code></pre>
+        </section>
+
+        <section id="presets">
+          <p class="eyebrow">Configuration</p>
+          <h2>Presets &amp; Key Parameters</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Preset</th>
+                  <th>Recommended Use</th>
+                  <th>Key Parameters</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>GrailConfig.goldilocks()</code></td>
+                  <td>Default single-stream (technical &amp; literary)</td>
+                  <td><code>kl_budget=0.24</code>, <code>adaptive_cliff_xtc=True</code>, <code>flat_temp_boost=0.20</code>, <code>hot_temp_cool=0.12</code>, <code>anti_antithesis=1.0</code>, <code>tail_floor_nats=9.5</code>, <code>colon_semi_cooldown_steps=28</code></td>
+                </tr>
+                <tr>
+                  <td><code>GrailConfig.minimal_goldilocks()</code></td>
+                  <td>Base or lightly aligned models</td>
+                  <td><code>kl_budget=0.16</code>, <code>use_cliff_xtc=False</code>, <code>flat_temp_boost=0.26</code>, <code>hot_temp_cool=0.12</code>, <code>tail_floor_nats=9.5</code></td>
+                </tr>
+                <tr>
+                  <td><code>GrailConfig.stock_technical()</code></td>
+                  <td>Single-stream stock RLHF technical prose</td>
+                  <td><code>kl_budget=0.28</code>, <code>anti_nominalization=0.50</code>, <code>anti_byline_opener=True</code>, <code>min_para_words=40</code>, <code>colon_semi_cooldown_steps=28</code></td>
+                </tr>
+                <tr class="highlight">
+                  <td><code>GrailSCConfig.stock_technical()</code></td>
+                  <td>Cross-Frame, In-Turn &amp; Sparse Draft-Contrast</td>
+                  <td><code>alpha=0.85</code>, <code>jsd_tau=0.05</code>, <code>boost_min_p=0.015</code>, <code>probe_temp=1.25</code>, <code>neg_refresh_window=96</code>, <code>min_tokens_before_eos=80</code>, <code>anti_byline_opener=True</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="engines-ref">
+          <p class="eyebrow">Adapters &amp; Native C++</p>
+          <h2>Inference Engine Integrations</h2>
+          <p>All engine adapters are tested in <code>tests/test_examples.py</code>.</p>
+          <ul>
+            <li><strong>Native C++17 <code>llama.cpp</code>:</strong> <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/llamacpp_grail_sampler.hpp"><code>examples/llamacpp_grail_sampler.hpp</code></a> — standalone header implementing <code>llama_sampler_init_grail(vocab, params)</code> (subword-split, Fisher-Rao KL-bounded stem anti-echo, Goldilocks thermostat, antithesis/em-dash/colon guards, EOS/byline guards). Compiles with zero warnings under <code>clang++ -std=c++17 -Wall -Wextra -Werror</code> against upstream <code>llama.h</code>.</li>
+            <li><strong><code>llama-cpp-python</code>:</strong> <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/llamacpp_integration.py"><code>examples/llamacpp_integration.py</code></a></li>
+            <li><strong>vLLM (V0 &amp; V1):</strong> <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/vllm_integration.py"><code>examples/vllm_integration.py</code></a></li>
+            <li><strong>oMLX:</strong> <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/omlx_integration.py"><code>examples/omlx_integration.py</code></a></li>
+            <li><strong>SGLang:</strong> <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/examples/sglang_integration.py"><code>examples/sglang_integration.py</code></a></li>
+            <li><strong>Throughput Benchmark Harness:</strong> <a href="https://github.com/davidtorcivia/grail-sampler/blob/main/scripts/benchmark_throughput.py"><code>scripts/benchmark_throughput.py</code></a> — run <code>python scripts/benchmark_throughput.py --backend torch --vocab 151936</code> on your own CUDA, MPS, or CPU machine.</li>
+          </ul>
+        </section>
+
+        <section id="hygiene">
+          <p class="eyebrow">Best Practices &amp; Honest Limits</p>
+          <h2>Model-Family Guide &amp; Known Limits</h2>
+          <ol>
+            <li><strong>Choose the right contrastive framing for your model family:</strong> Base-capable instruct checkpoints (<code>Qwen3.6</code>, <code>Qwen3</code>) work best with <code>build_cross_frame_prompts(..., neg_style="chat_textbook")</code> and <code>Tiny-Draft Sparse Contrast</code>. Strictly chat-turn checkpoints (<code>Gemma-4-12B-it</code>, <code>Meta-Llama-3.1-8B-Instruct</code>) perform best inside their native chat turn via <code>build_inturn_contrast_prompts()</code>.</li>
+            <li><strong>Avoid negative "don't write X" prompt rules:</strong> Instructing a model not to write <em>"is not X; it is Y"</em> puts that pattern directly into attention. Describe the desired style positively instead.</li>
+            <li><strong>Avoid binary "X vs. Y" titles for open exposition:</strong> Adversarial titles push models into repetitive contrastive pivots.</li>
+            <li><strong>The support-collapse boundary:</strong> Pure logit-space sampling can reweight any probability mass present in a model's output distribution, but cannot synthesize syntax whose support has collapsed near zero. On strictly chat-turn checkpoints or heavily synthetic-pretrained technical domains, GRAIL markedly improves readability, blind human/judge preference, repetition, and encoder scores, while deep weight-level habits remain bounded by the underlying checkpoint.</li>
+          </ol>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>GRAIL (<code>grail-sampler</code>) &middot; MIT License &middot; David Torcivia</div>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="samples.html">10 Full Samples</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

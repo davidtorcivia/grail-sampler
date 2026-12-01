@@ -3,220 +3,587 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GRAIL Sampler — Side-by-Side Prose Comparison</title>
-  <style>
-    :root {
-      --bg: #faf9f6;
-      --card: #ffffff;
-      --ink: #1b1b18;
-      --muted: #5d5c55;
-      --border: #e4e1d8;
-      --accent: #1d5b4c;
-      --accent-soft: #eaf4f0;
-      --warn: #8c3b2b;
-      --warn-soft: #fbeee9;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #131412;
-        --card: #1b1d1a;
-        --ink: #ecebe4;
-        --muted: #9e9d93;
-        --border: #2c2f29;
-        --accent: #6ec4ab;
-        --accent-soft: #1a2e28;
-        --warn: #e28b78;
-        --warn-soft: #311d18;
-      }
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--ink);
-      line-height: 1.62;
-    }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 36px 20px 64px; }
-    header { margin-bottom: 28px; border-bottom: 1px solid var(--border); padding-bottom: 20px; }
-    h1 { margin: 0 0 8px; font-size: 1.9rem; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); max-width: 780px; margin: 0; font-size: 0.98rem; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0; }
-    .tab {
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--ink);
-      padding: 8px 14px;
-      border-radius: 8px;
-      cursor: pointer;
-      font-size: 0.9rem;
-      font-weight: 500;
-    }
-    .tab.active {
-      background: var(--accent);
-      color: #fff;
-      border-color: var(--accent);
-    }
-    .meta-bar {
-      display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-bottom: 14px;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-      gap: 18px;
-    }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px 22px;
-    }
-    .card h2 {
-      margin: 0 0 10px;
-      font-size: 1.02rem;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-    .badge {
-      font-size: 0.78rem;
-      font-weight: 600;
-      padding: 3px 8px;
-      border-radius: 6px;
-      font-variant-numeric: tabular-nums;
-    }
-    .badge.good { background: var(--accent-soft); color: var(--accent); }
-    .badge.bad  { background: var(--warn-soft); color: var(--warn); }
-    .prose {
-      font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
-      font-size: 1.02rem;
-      line-height: 1.72;
-      white-space: pre-wrap;
-    }
-    footer {
-      margin-top: 36px;
-      padding-top: 16px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.88rem;
-    }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-  </style>
+  <title>GRAIL — Geometric Logit-Space Sampler for Open-Weight LLMs</title>
+  <meta name="description" content="Drop-in geometric logit-space sampler for PyTorch/HuggingFace, Apple Silicon MLX, vLLM, llama.cpp, and SGLang." />
+  <link rel="stylesheet" href="style.css" />
+  <script src="theme.js"></script>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <h1>GRAIL Sampler: Side-by-Side Unedited Transcripts</h1>
-      <p class="sub">
-        Every pair below uses the exact same unmodified public open-weight model and prompt.
-        Only the next-token logit sampler changes.
-      </p>
-    </header>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">GRAIL <span class="brand-ver">v0.14.0</span></a>
+      <nav class="nav">
+        <a href="index.html" class="active">Overview</a>
+        <a href="samples.html">10 Full Samples</a>
+        <a href="docs.html">Documentation</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+        <button id="theme-toggle" class="theme-btn" type="button" onclick="toggleTheme()">Dark</button>
+      </nav>
+    </div>
+  </header>
 
-    <div class="tabs" id="tabs"></div>
-    <div class="meta-bar" id="meta"></div>
-    <div class="grid" id="grid"></div>
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="hero-grid">
+          <div>
+            <p class="eyebrow">Logit-Space Decoding · PyTorch · MLX · llama.cpp · vLLM</p>
+            <h1>Fix repetitive, flat LLM prose at sampling time.</h1>
+            <p class="lead">
+              Standard samplers (<code>min_p</code>, <code>top_p</code>, temperature) apply one flat cutoff to every token.
+              That prunes away rare, specific words while leaving models free to repeat their own vocabulary and fall into
+              stock phrasing. GRAIL separates mid-word spelling from word choice, bounds anti-echo inside a Fisher-Rao
+              trust region, and runs at <strong>99.3% of native <code>min_p</code> speed</strong> on unmodified open weights.
+            </p>
+            <div class="cta-row">
+              <a class="btn btn-primary" href="samples.html">Read 10 Full Side-by-Side Samples</a>
+              <a class="btn btn-ghost" href="docs.html">Documentation &amp; API</a>
+              <a class="btn btn-ghost" href="https://github.com/davidtorcivia/grail-sampler/blob/main/paper/grail_paper.md">Technical Paper</a>
+            </div>
+          </div>
 
-    <footer>
-      Repository: <a href="https://github.com/davidtorcivia/grail-sampler">github.com/davidtorcivia/grail-sampler</a>
-      &middot; MIT License
-    </footer>
-  </div>
+          <div class="install-box">
+            <div class="install-tabs" role="tablist">
+              <button class="install-tab active" type="button" data-inst="torch">PyTorch / HF</button>
+              <button class="install-tab" type="button" data-inst="mlx">Apple MLX</button>
+              <button class="install-tab" type="button" data-inst="cli">CLI Demo</button>
+            </div>
+            <div class="install-body">
+              <button class="copy-btn" type="button" id="install-copy">Copy</button>
+              <pre id="install-code">pip install "grail-sampler[torch]"</pre>
+            </div>
+          </div>
+        </div>
 
+        <div class="stat-strip">
+          <div class="stat-cell">
+            <div class="stat-num">99.3%</div>
+            <div class="stat-label">Native <code>min_p</code> speed on MLX (40.2 tok/s, 0.18 ms/tok overhead)</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-num">10W – 2L</div>
+            <div class="stat-label">Blind cross-family A/B wins on Qwen3.6-35B (Judge 9.2 / 9.2 / 7.1 at 39.2 tok/s)</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-num">63 / 80</div>
+            <div class="stat-label">Exact parity vs. <code>min_p</code> on 80 math &amp; factual QA questions (95% factual)</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-num">3 Families</div>
+            <div class="stat-label">Validated on unmodified Qwen3.6, Gemma-4-12B-it, and Meta-Llama-3.1-8B</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="featured-samples">
+      <div class="container">
+        <p class="eyebrow">Unedited Stock-Model Outputs</p>
+        <h2>Read the difference side by side.</h2>
+        <p class="lead">
+          Every comparison below uses the exact same unmodified public weights and prompt. Only the sampler changes.
+          Switch between full side-by-side comparison and single-column reader view, or open the
+          <a href="samples.html">complete 10-essay anthology</a>.
+        </p>
+
+        <div class="controls-bar">
+          <div class="pill-group" id="featured-tabs"></div>
+          <div class="pill-group">
+            <button class="pill active" type="button" id="btn-side">Side by Side</button>
+            <button class="pill" type="button" id="btn-reader">Reader View</button>
+          </div>
+        </div>
+
+        <div id="featured-host"></div>
+
+        <p style="margin-top: 8px;">
+          <a class="btn btn-ghost" href="samples.html">Browse all 10 full-length comparisons (Qwen3.6, Gemma-4, Llama-3.1) &rarr;</a>
+        </p>
+      </div>
+    </section>
+
+    <section id="how-it-works">
+      <div class="container">
+        <p class="eyebrow">Mechanism</p>
+        <h2>Five geometric interventions, zero weight edits.</h2>
+        <p class="lead">
+          GRAIL operates exclusively on next-token logits. It keeps intra-word spelling locked down, restores the
+          long tail of specific vocabulary on word starts, and prevents long-horizon self-echo without drifting off topic.
+        </p>
+
+        <div class="mech-grid">
+          <div class="mech-item">
+            <div class="mech-num">01 / TAIL SPLIT</div>
+            <h3>Subword vs. Word-Boundary Split</h3>
+            <p>
+              Mid-word continuations are clamped tightly (<code>min_p=0.02, T=0.72</code>) so words never misspell or fuse.
+              Word starts stay unclipped down to a far-tail floor (<code>tail_floor_nats=9.5</code>), blocking glitch tokens
+              while restoring the 5–9 nat rare-word band.
+            </p>
+          </div>
+          <div class="mech-item">
+            <div class="mech-num">02 / GEOMETRY</div>
+            <h3>Fisher-Rao KL Trust Region</h3>
+            <p>
+              Recent tokens, 5-character morphological stems, sentence-opener grammar classes, and dual-timescale
+              embedding repulsion are Gram-Schmidt composed inside <code>KL &le; kl_budget</code>, orthogonal to prompt
+              embeddings so the essay never wanders off topic.
+            </p>
+          </div>
+          <div class="mech-item">
+            <div class="mech-num">03 / HOMEOSTASIS</div>
+            <h3>Two-Sided Surprisal Thermostat</h3>
+            <p>
+              A rolling 64-token window gently raises temperature during flat, predictable passages
+              (<code>s &lt; 2.15</code>) and cools noisy passages (<code>s &gt; 2.68</code>), locking long essays
+              inside the natural human surprisal band without runaway drift.
+            </p>
+          </div>
+          <div class="mech-item">
+            <div class="mech-num">04 / HABIT DAMPING</div>
+            <h3>Antithesis, Punctuation &amp; Byline Guards</h3>
+            <p>
+              Stateful masks damp contrastive antithesis (<em>"not merely X; it is Y"</em>), repeated colons/semicolons
+              (<code>cooldown=28</code>), discourse openers (<em>Furthermore, Crucially</em>), non-prompt nominalizations
+              outside quotes, and premature EOS or blog-byline headers.
+            </p>
+          </div>
+          <div class="mech-item">
+            <div class="mech-num">05 / CONTRASTIVE</div>
+            <h3>Cross-Frame, In-Turn &amp; Tiny-Draft SC</h3>
+            <p>
+              <code>GRAIL-SC</code> subtracts an aligned chat/textbook stream (<code>log P+ - alpha * log P-</code>)
+              gated by JSD and an Asymmetric Plausibility Gate (<code>boost_min_p=0.015</code>). Pairing a 35B target
+              with a 0.6B zero-sync sparse drafter reaches <strong>39–52 tok/s</strong>.
+            </p>
+          </div>
+        </div>
+
+        <div class="figure-box">
+          <img src="assets/tail_split_architecture.svg" alt="GRAIL and GRAIL-SC logit pipeline architecture" />
+          <div class="figure-cap">
+            <strong>Figure 1.</strong> Single-stream <code>GRAIL</code> and dual-stream <code>GRAIL-SC</code> pipeline:
+            strict intra-word clamping separates spelling integrity from Fisher-Rao bounded word-boundary selection.
+          </div>
+        </div>
+
+        <div class="figure-box">
+          <img src="assets/layer_collapse_and_surprisal_wave.svg" alt="Final-layer chat tail collapse and clause-start surprisal wave" />
+          <div class="figure-cap">
+            <strong>Figure 2.</strong> Logit-lens layer probes show chat templates holding rich lexical entropy through 90–98%
+            of network depth before collapsing the &gt;5-nat rare-word tail 50&times;–107&times; in the final layers. Subtracting
+            the chat distribution in logit space restores the tail without corrupting syntax.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks">
+      <div class="container">
+        <p class="eyebrow">Empirical Evaluation</p>
+        <h2>Benchmarks across 3 model families, 4 detectors &amp; blind judges.</h2>
+        <p class="lead">
+          All numbers below come from unmodified public weights. Blind 1–10 ratings (Accuracy / Coherence / Naturalness)
+          and position-balanced A/B preference tests are scored by a separate model family.
+        </p>
+
+        <h3>1. Multi-Domain Suite on Stock Qwen3.6-35B-A3B (12 Prompts)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Sampler (Qwen3.6-35B-A3B)</th>
+                <th class="num">Speed</th>
+                <th>Mesmer Human Mean (Peak)</th>
+                <th class="num">Desklib AI%</th>
+                <th class="num">TMR AI%</th>
+                <th class="num">ModBERT AI%</th>
+                <th class="num">Stem Echo</th>
+                <th class="num">Anti (12)</th>
+                <th class="num">Judge A/C/N</th>
+                <th class="num">Blind A/B</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>min_p</code> (T=0.8, min_p=0.05)</td>
+                <td class="num">48.2 tok/s</td>
+                <td>0.0% (0.0%)</td>
+                <td class="num">100.0%</td>
+                <td class="num">97.7%</td>
+                <td class="num">86.7%</td>
+                <td class="num">0.325</td>
+                <td class="num">5</td>
+                <td class="num">7.6 / 8.9 / 5.5</td>
+                <td class="num">baseline</td>
+              </tr>
+              <tr>
+                <td><code>Fast-SMC</code> (B=4 &rarr; 1 at 100t)</td>
+                <td class="num">36.3 tok/s</td>
+                <td>0.6% (2.1%)</td>
+                <td class="num">52.8%</td>
+                <td class="num">71.0%</td>
+                <td class="num">49.0%</td>
+                <td class="num">0.192</td>
+                <td class="num">2</td>
+                <td class="num">8.1 / 8.4 / 5.8</td>
+                <td class="num">7W – 5L</td>
+              </tr>
+              <tr>
+                <td><code>Cross-Frame GRAIL-SC</code> (B=2)</td>
+                <td class="num">35.2 tok/s</td>
+                <td>47.0% (99.4%)</td>
+                <td class="num">53.9%</td>
+                <td class="num">59.0%</td>
+                <td class="num">32.7%</td>
+                <td class="num">0.197</td>
+                <td class="num">0</td>
+                <td class="num">7.1 / 7.2 / 6.3</td>
+                <td class="num">8W – 3L – 1T</td>
+              </tr>
+              <tr>
+                <td><code>Dual-Failure + Surge + Fork</code></td>
+                <td class="num">31.0 tok/s</td>
+                <td>35.7% (99.9%)</td>
+                <td class="num">42.5%</td>
+                <td class="num">59.5%</td>
+                <td class="num">29.4%</td>
+                <td class="num">0.212</td>
+                <td class="num">1</td>
+                <td class="num">8.6 / 8.3 / 8.2</td>
+                <td class="num">9W – 3L</td>
+              </tr>
+              <tr>
+                <td><code>Tiny-Draft + Plausibility</code> (3-seed, n=36)</td>
+                <td class="num">51.6 &plusmn; 1.0</td>
+                <td>45.0 &plusmn; 2.9% (99.9%)</td>
+                <td class="num">55.0 &plusmn; 9.8%</td>
+                <td class="num">49.2 &plusmn; 6.0%</td>
+                <td class="num">33.4 &plusmn; 3.6%</td>
+                <td class="num">0.232</td>
+                <td class="num">0 (1/36)</td>
+                <td class="num">7.3 / 7.1 / 7.2</td>
+                <td class="num">7W – 5L</td>
+              </tr>
+              <tr class="highlight">
+                <td><code>Tiny-Draft + Plausibility + S1 Fork</code> (3&times;28)</td>
+                <td class="num">39.2 tok/s</td>
+                <td>28.7% (99.7%)</td>
+                <td class="num">39.2%</td>
+                <td class="num">58.3%</td>
+                <td class="num">39.4%</td>
+                <td class="num">0.185</td>
+                <td class="num">0</td>
+                <td class="num">9.2 / 9.2 / 7.1</td>
+                <td class="num">10W – 2L</td>
+              </tr>
+              <tr>
+                <td><code>Sparse Draft-Contrast</code> (4B, n=12)</td>
+                <td class="num">23.7 tok/s</td>
+                <td>45.7% (98.3%)</td>
+                <td class="num">47.3%</td>
+                <td class="num">54.5%</td>
+                <td class="num">20.2%</td>
+                <td class="num">0.193</td>
+                <td class="num">0</td>
+                <td class="num">6.9 / 6.9 / 6.6</td>
+                <td class="num">6W – 5L – 1T</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>2. Cross-Family Chat Validation (Gemma-4-12B-it &amp; Meta-Llama-3.1-8B-Instruct)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Model &amp; Sampler (Native Chat Turn)</th>
+                <th class="num">Speed</th>
+                <th class="num">Words</th>
+                <th class="num">Desklib AI%</th>
+                <th class="num">TMR AI%</th>
+                <th class="num">ModBERT AI%</th>
+                <th class="num">Stem Echo</th>
+                <th class="num">Judge A/C/N</th>
+                <th class="num">Blind A/B</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Gemma-4-12B-it (<code>min_p</code>, n=8)</td>
+                <td class="num">44.0 tok/s</td>
+                <td class="num">264</td>
+                <td class="num">99.8%</td>
+                <td class="num">96.5%</td>
+                <td class="num">96.4%</td>
+                <td class="num">0.250</td>
+                <td class="num">8.6 / 8.6 / 8.0</td>
+                <td class="num">baseline</td>
+              </tr>
+              <tr class="highlight">
+                <td>Gemma-4-12B-it (<code>In-Turn GRAIL-SC</code>, B=2)</td>
+                <td class="num">35.0 tok/s</td>
+                <td class="num">308</td>
+                <td class="num">60.9%</td>
+                <td class="num">49.7%</td>
+                <td class="num">37.1%</td>
+                <td class="num">0.144</td>
+                <td class="num">8.8 / 8.2 / 9.0</td>
+                <td class="num">7W – 1L</td>
+              </tr>
+              <tr class="highlight">
+                <td>Gemma-4-12B-it (<code>In-Turn GRAIL-SC + Fork</code>)</td>
+                <td class="num">29.4 tok/s</td>
+                <td class="num">308</td>
+                <td class="num">68.1%</td>
+                <td class="num">53.8%</td>
+                <td class="num">33.7%</td>
+                <td class="num">0.167</td>
+                <td class="num">8.9 / 9.0 / 8.9</td>
+                <td class="num">7W – 1L</td>
+              </tr>
+              <tr>
+                <td>Llama-3.1-8B-Instruct (<code>min_p</code>, n=12)</td>
+                <td class="num">78.0 tok/s</td>
+                <td class="num">298</td>
+                <td class="num">100.0%</td>
+                <td class="num">96.1%</td>
+                <td class="num">98.7%</td>
+                <td class="num">0.296</td>
+                <td class="num">9.2 / 9.2 / 7.4</td>
+                <td class="num">baseline</td>
+              </tr>
+              <tr class="highlight">
+                <td>Llama-3.1-8B-Instruct (<code>In-Turn GRAIL-SC</code>, B=2)</td>
+                <td class="num">53.5 tok/s</td>
+                <td class="num">303</td>
+                <td class="num">60.5%</td>
+                <td class="num">57.4%</td>
+                <td class="num">22.5%</td>
+                <td class="num">0.133</td>
+                <td class="num">7.7 / 6.6 / 6.5</td>
+                <td class="num">8W – 4L</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout">
+          <strong>Zero-Regression QA Verification (80 Questions):</strong> Across 40 multi-step math problems and
+          40 verifiable factual questions on Qwen3.6-35B and Llama-3.1-8B, default <code>GRAIL</code> matched
+          <code>min_p</code> identically at <strong>63/80 (78.8%)</strong> overall and <strong>38/40 (95.0%)</strong>
+          on factual accuracy (Qwen3.6: 30/40 GRAIL vs. 29/40 min_p; Llama-3.1-8B: 33/40 vs. 34/40).
+        </div>
+
+        <div class="figure-box">
+          <img src="assets/baseline_head_to_head.svg" alt="9-sampler head-to-head comparison" />
+          <div class="figure-cap">
+            <strong>Figure 3.</strong> Head-to-head comparison against published samplers (<code>min_p</code>,
+            <code>top_p</code>, <code>DRY</code>, <code>Typical</code>, <code>XTC</code>, <code>Eta</code>) on identical
+            unmodified <code>Qwen3.6-35B-A3B</code> weights.
+          </div>
+        </div>
+
+        <div class="figure-box">
+          <img src="assets/v07_speed_and_memory.svg" alt="Throughput and memory comparison on Apple Silicon MLX" />
+          <div class="figure-cap">
+            <strong>Figure 4.</strong> Single-sync GPU execution with 128-dim FP16 semantic tables (63.6 MB for a 248k
+            vocabulary). On PyTorch MPS (V=151,936), Top-K-First dynamic masking brings <code>GrailLogitsProcessor</code>
+            to 3.19 ms/tok (-38.1%) and <code>GrailSCLogitsProcessor</code> to 3.70 ms/tok (-36.6%).
+          </div>
+        </div>
+
+        <div class="figure-box">
+          <img src="assets/leave_one_out_ablation.svg" alt="Leave-one-out component ablation" />
+          <div class="figure-cap">
+            <strong>Figure 5.</strong> Leave-one-out ablation across GRAIL's core mechanisms showing each component's
+            contribution to rare-word tail restoration, stem anti-echo, and detector clearance.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="engines">
+      <div class="container">
+        <p class="eyebrow">Integrations</p>
+        <h2>Drops into your existing inference stack.</h2>
+        <div class="engine-grid">
+          <div class="engine-card">
+            <h3>PyTorch &amp; HuggingFace</h3>
+            <p>Drop-in <code>GrailLogitsProcessor</code>, batched <code>generate_sc()</code>, and cross-tokenizer <code>generate_draft_sc()</code> on CPU, CUDA, and MPS.</p>
+            <a class="mono-link" href="docs.html#pytorch">docs.html#pytorch &rarr;</a>
+          </div>
+          <div class="engine-card">
+            <h3>Apple Silicon MLX</h3>
+            <p>Single-sync Metal execution, native KV/DeltaNet forks, <code>make_batched_sc_stepper()</code>, and 40–52 tok/s Tiny-Draft Sparse Contrast.</p>
+            <a class="mono-link" href="docs.html#mlx">docs.html#mlx &rarr;</a>
+          </div>
+          <div class="engine-card">
+            <h3>llama.cpp (C++17 &amp; Python)</h3>
+            <p>Zero-warning native C++17 <code>llama_sampler_init_grail()</code> header verified against upstream <code>llama.h</code>, plus Python bindings.</p>
+            <a class="mono-link" href="docs.html#engines-ref">examples/llamacpp_grail_sampler.hpp &rarr;</a>
+          </div>
+          <div class="engine-card">
+            <h3>vLLM (V0 &amp; V1)</h3>
+            <p>Per-request and batch-aware V1 <code>LogitsProcessor</code> adapters with zero eager <code>transformers</code> dependency.</p>
+            <a class="mono-link" href="docs.html#engines-ref">examples/vllm_integration.py &rarr;</a>
+          </div>
+          <div class="engine-card">
+            <h3>oMLX &amp; SGLang</h3>
+            <p>Ready-to-use adapters for <code>oMLX</code> server profiles and SGLang <code>CustomLogitProcessor</code> pipelines.</p>
+            <a class="mono-link" href="docs.html#engines-ref">examples/README.md &rarr;</a>
+          </div>
+          <div class="engine-card">
+            <h3>Zero-Friction CLI</h3>
+            <p>Compare <code>min_p</code> against GRAIL, Cross-Frame, In-Turn, or Sparse Draft-Contrast on any local or HF model with <code>grail-demo</code>.</p>
+            <a class="mono-link" href="docs.html#cli">docs.html#cli &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>GRAIL (<code>grail-sampler</code>) &middot; MIT License &middot; David Torcivia</div>
+      <div class="footer-links">
+        <a href="samples.html">10 Full Samples</a>
+        <a href="docs.html">Documentation</a>
+        <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
+        <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="samples.js"></script>
   <script>
-    const SAMPLES = [
-      {
-        id: "boredom",
-        label: "1. Literary Essay (Boredom)",
-        model: "Stock Qwen3.6-35B-A3B",
-        prompt: "The Uses of Boredom",
-        baseTitle: "Standard min_p (T=0.8, min_p=0.05)",
-        baseBadges: ["Mesmer 0.0% Human", "Desklib 100.0% AI", "TMR 98.7% AI", "ModernBERT 98.9% AI"],
-        baseText: "Boredom, often perceived as a negative state, can actually be a valuable tool in various aspects of life. In the workplace, it can serve as a catalyst for creativity and problem-solving. When employees are not overly stimulated or distracted, they may find themselves in a state of mind that allows for innovative thinking and the exploration of new ideas.",
-        grailTitle: "GRAIL-SC-SMC (328 words)",
-        grailBadges: ["Mesmer 98.8% Human", "Desklib 1.5% AI", "ModernBERT 5.1% AI", "Blind Judge 9/9/9"],
-        grailText: "Boredom isn't quite like sleepiness. If you start to nod off, you may still try to stay awake, if you've got somewhere you need to be, someone you need to see, or only just a hotel room to get to before you can fall into a well-deserved slumber.\n\nThe emotional discomfort of boredom is more like how uncomfortable it is at a party of which you disapprove, for moral or cultural reasons. You want to leave, but can't. You're just sitting there, staring at the walls, and counting the annoying little flashes of light. Or – as Samuel Johnson once did – sitting in an uninteresting conversation. 'I was desperate for a quarrel', he wrote, 'but nobody chose to give me the pleasure.'\n\nBoredom gets mixed up with sleepiness, because both are states of under-stimulation, but sleepiness at least comes with hopes. Once you've closed your eyes and let the moment take you, there's something restorative in the waiting. Boredom has none of that."
-      },
-      {
-        id: "sourdough",
-        label: "2. Science Prose (Wild Yeast)",
-        model: "Stock Qwen3.6-35B-A3B",
-        prompt: "Wild Yeast and Acid Balance in Hearth Bread",
-        baseTitle: "Standard min_p (T=0.8, min_p=0.05)",
-        baseBadges: ["Mesmer 0.0% Human", "Desklib 100.0% AI", "TMR 98.5% AI", "ModernBERT 98.9% AI"],
-        baseText: "Why? The answer is wild yeast. Wild yeast is the living organism that makes bread rise. It's also the source of the flavor and texture of hearth bread. Without wild yeast, a hearth bread would be a flat, dense cracker. But wild yeast is a fickle beast. It's sensitive to temperature and humidity. It's also sensitive to acid. Let's take a look at how acid impacts hearth bread.",
-        grailTitle: "Cross-Frame Fast-SC-SMC (33.7 tok/s)",
-        grailBadges: ["Mesmer 99.5% Human", "Desklib 0.9% AI", "TMR 2.7% AI", "ModernBERT 11.2% AI"],
-        grailText: "The problem lies mainly with wild yeast. Yeast, just like bacteria, varies from place to place. The species of yeast (and bacteria) vary from zone to zone, building to building, floor to floor, even within the same square foot. This being our fermenting medium, it offers a huge variance in speed and acidity at any given time in the mixing, fermentation, shaping and final bake of hearth bread (or any bread). Water is also a major factor for acid balance since it is never pure (think distilled vs filtered vs tap)."
-      },
-      {
-        id: "btrees",
-        label: "3. Systems Engineering (B-Trees)",
-        model: "Stock Qwen3.6-35B-A3B (Chat Mode)",
-        prompt: "Why B-Trees Still Beat LSM-Trees on Read-Heavy Workloads",
-        baseTitle: "Standard min_p (T=0.8, min_p=0.05)",
-        baseBadges: ["Desklib 95.0% AI", "ModernBERT 98.8% AI"],
-        baseText: "The enduring dominance of B-trees in read-heavy, low-latency transactional systems is not merely a relic of legacy architecture but a testament to the profound physical advantages of in-place updates and predictable memory access patterns. While Log-Structured Merge Trees (LSM-trees) have revolutionized write-throughput for massive-scale storage engines by amortizing random writes into sequential appends, they introduce a suite of structural penalties that become glaring liabilities when the workload shifts toward frequent, concurrent point lookups.",
-        grailTitle: "GRAIL-SC (589 words)",
-        grailBadges: ["Desklib 4.1% AI", "TMR 1.8% AI", "ModernBERT 1.7% AI", "Blind Judge 9/9/9"],
-        grailText: "When you query a database, the hardware does not care about your algebra. It cares about electrons moving through transistors and magnetic flux switching in platters or charge traps in silicon. To understand why traditional B-trees often beat Log-Structured Merge-trees, specifically for point lookups, you have to look past SQL execution plans and watch how the CPU bus, memory hierarchy, and storage controller tick. A B-tree is a balanced tree where every node lives on disk or RAM, usually in eight-kilobyte or sixteen-kilobyte pages. When you search for a specific key, the engine walks the root down to a leaf. On a hard drive, this is catastrophic. A modern spindle takes nine milliseconds to move a read/write head and wait for rotation. If your index is deep, you might spawn twelve separate mechanical seeks. That is nearly a hundred milliseconds of pure stall time. The CPU sits idle. You are bounded by the physical limitation of aluminum spinning in a vacuum."
-      },
-      {
-        id: "garage",
-        label: "4. Observational Prose (Gemma-4)",
-        model: "Stock Gemma-4-12B-it (Chat Mode)",
-        prompt: "The Sound of an Empty Parking Garage",
-        baseTitle: "Standard min_p (T=0.8, min_p=0.05)",
-        baseBadges: ["Desklib 100.0% AI", "TMR 98.5% AI", "ModernBERT 98.7% AI", "Stem Echo 0.192"],
-        baseText: "## The Architecture of Solitude: A Study of the Nocturnal Parking Garage\n\nThere is a specific category of liminality that exists only in the transition between utility and abandonment. It is the architecture of the 'in-between'—the spaces designed for movement that are currently devoid of it. The parking garage at night is perhaps the most profound manifestation of this state. Stripped of the frantic commerce of the day, it transforms from a utilitarian vessel of transit into a cathedral of industrial solitude...",
-        grailTitle: "In-Turn GRAIL-SC + Fork (28.2 tok/s)",
-        grailBadges: ["ModernBERT 38.4% AI", "Stem Echo 0.094", "Blind Qwen3.6 Judge 10/9/9"],
-        grailText: "The low hum of the building exists just before you step inside, a dull vibration in the concrete and steel that feels like a held breath. Once the heavy door swings shut, the noise of the street—the hiss of tires on wet asphalt and the distant, rhythmic thrum of the highway—snaps into a different category. It stops being city noise and becomes a hollow resonance. In here, the air is thick and still, carrying a damp weight that smells of old rubber and old oil. Every drop of water from a leaky roof pipe hits the concrete with a flat, dry thud..."
-      }
-    ];
-
-    let activeId = SAMPLES[0].id;
-    const tabsEl = document.getElementById("tabs");
-    const metaEl = document.getElementById("meta");
-    const gridEl = document.getElementById("grid");
-
-    function render() {
-      tabsEl.innerHTML = "";
-      SAMPLES.forEach((s) => {
-        const btn = document.createElement("button");
-        btn.className = "tab" + (s.id === activeId ? " active" : "");
-        btn.textContent = s.label;
-        btn.onclick = () => { activeId = s.id; render(); };
-        tabsEl.appendChild(btn);
+    (function () {
+      var INSTALL_SNIPPETS = {
+        torch: 'pip install "grail-sampler[torch]"',
+        mlx: 'pip install "grail-sampler[mlx]"',
+        cli: 'grail-demo \\\n  --model mlx-community/Qwen3.6-35B-A3B-4bit \\\n  --draft-model mlx-community/Qwen3-0.6B-4bit \\\n  --prompt "The uses of boredom in everyday life." \\\n  --no-fork --compare-minp'
+      };
+      var curInst = "torch";
+      var codeEl = document.getElementById("install-code");
+      var copyBtn = document.getElementById("install-copy");
+      document.querySelectorAll(".install-tab").forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          curInst = tab.getAttribute("data-inst");
+          document.querySelectorAll(".install-tab").forEach(function (t) {
+            t.classList.toggle("active", t === tab);
+          });
+          codeEl.textContent = INSTALL_SNIPPETS[curInst];
+        });
       });
-      const cur = SAMPLES.find((s) => s.id === activeId);
-      metaEl.innerHTML = `<div><strong>Model:</strong> ${cur.model}</div><div><strong>Prompt:</strong> ${cur.prompt}</div>`;
-      gridEl.innerHTML = `
-        <article class="card">
-          <h2><span>${cur.baseTitle}</span></h2>
-          <div class="badges">${cur.baseBadges.map((b) => `<span class="badge bad">${b}</span>`).join("")}</div>
-          <div class="prose"></div>
-        </article>
-        <article class="card">
-          <h2><span>${cur.grailTitle}</span></h2>
-          <div class="badges">${cur.grailBadges.map((b) => `<span class="badge good">${b}</span>`).join("")}</div>
-          <div class="prose"></div>
-        </article>
-      `;
-      const proses = gridEl.querySelectorAll(".prose");
-      proses[0].textContent = cur.baseText;
-      proses[1].textContent = cur.grailText;
-    }
-    render();
+      copyBtn.addEventListener("click", function () {
+        copyText(copyBtn, INSTALL_SNIPPETS[curInst]);
+      });
+
+      var featured = (window.GRAIL_SAMPLES || []).filter(function (s) { return s.featured; });
+      var activeIdx = 0;
+      var readerMode = false;
+      var tabsHost = document.getElementById("featured-tabs");
+      var sampleHost = document.getElementById("featured-host");
+      var btnSide = document.getElementById("btn-side");
+      var btnReader = document.getElementById("btn-reader");
+
+      function renderFeatured() {
+        tabsHost.textContent = "";
+        featured.forEach(function (s, idx) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.className = "pill" + (idx === activeIdx ? " active" : "");
+          b.textContent = s.domain + ": " + s.title.split("(")[0].trim();
+          b.addEventListener("click", function () { activeIdx = idx; renderFeatured(); });
+          tabsHost.appendChild(b);
+        });
+
+        var cur = featured[activeIdx];
+        if (!cur) return;
+        sampleHost.textContent = "";
+
+        var card = document.createElement("article");
+        card.className = "sample-card";
+
+        var head = document.createElement("div");
+        head.className = "sample-head";
+        var tb = document.createElement("div");
+        tb.className = "sample-title-block";
+        var kicker = document.createElement("div");
+        kicker.className = "sample-kicker";
+        kicker.textContent = cur.domain + " · " + cur.model;
+        var h3 = document.createElement("h3");
+        h3.textContent = cur.title;
+        tb.appendChild(kicker);
+        tb.appendChild(h3);
+        var link = document.createElement("a");
+        link.className = "sample-model";
+        link.href = "samples.html#" + cur.id;
+        link.textContent = "Permalink →";
+        head.appendChild(tb);
+        head.appendChild(link);
+        card.appendChild(head);
+
+        var cols = document.createElement("div");
+        cols.className = "sample-columns" + (readerMode ? " reader-mode" : "");
+
+        var colBase = document.createElement("div");
+        colBase.className = "sample-col col-base";
+        var lb = document.createElement("div");
+        lb.className = "col-label is-base";
+        var sb = document.createElement("strong");
+        sb.textContent = cur.baseNote;
+        lb.appendChild(sb);
+        var mb = document.createElement("div");
+        mb.className = "metrics-row";
+        renderMetricPills(mb, cur.baseMetrics, true);
+        var pb = document.createElement("div");
+        pb.className = "prose";
+        renderProseParagraphs(pb, cur.baseText);
+        colBase.appendChild(lb);
+        colBase.appendChild(mb);
+        colBase.appendChild(pb);
+
+        var colGrail = document.createElement("div");
+        colGrail.className = "sample-col col-grail";
+        var lg = document.createElement("div");
+        lg.className = "col-label is-grail";
+        var sg = document.createElement("strong");
+        sg.textContent = cur.mode;
+        lg.appendChild(sg);
+        var mg = document.createElement("div");
+        mg.className = "metrics-row";
+        renderMetricPills(mg, cur.grailMetrics, false);
+        var pg = document.createElement("div");
+        pg.className = "prose";
+        renderProseParagraphs(pg, cur.grailText);
+        colGrail.appendChild(lg);
+        colGrail.appendChild(mg);
+        colGrail.appendChild(pg);
+
+        cols.appendChild(colBase);
+        cols.appendChild(colGrail);
+        card.appendChild(cols);
+        sampleHost.appendChild(card);
+      }
+
+      btnSide.addEventListener("click", function () {
+        readerMode = false;
+        btnSide.classList.add("active");
+        btnReader.classList.remove("active");
+        renderFeatured();
+      });
+      btnReader.addEventListener("click", function () {
+        readerMode = true;
+        btnReader.classList.add("active");
+        btnSide.classList.remove("active");
+        renderFeatured();
+      });
+
+      renderFeatured();
+    })();
   </script>
 </body>
 </html>

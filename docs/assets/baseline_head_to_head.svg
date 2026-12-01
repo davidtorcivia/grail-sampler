@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="420" viewBox="0 0 920 420" role="img">
+  <rect x="0.5" y="0.5" width="919" height="419" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="32" y="36" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#0F172A">Head-to-Head vs. Published Samplers (Stock Qwen3.6-35B-A3B)</text>
+  <text x="32" y="55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#475569">Mean across 4 prompts (2 technical + 2 literary). Lower AI% is better; higher Mesmer P(Human)% is better.</text>
+  <rect x="32" y="70" width="12" height="12" rx="2" fill="#2563EB"/>
+  <text x="50" y="80.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Desklib AI% (Lower Better)</text>
+  <rect x="218.0" y="70" width="12" height="12" rx="2" fill="#D97706"/>
+  <text x="236.0" y="80.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">TMR AI% (Lower Better)</text>
+  <rect x="380.0" y="70" width="12" height="12" rx="2" fill="#7C3AED"/>
+  <text x="398.0" y="80.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">ModernBERT AI% (Lower Better)</text>
+  <rect x="584.0" y="70" width="12" height="12" rx="2" fill="#0D9488"/>
+  <text x="602.0" y="80.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Mesmer P(Human)% (Higher Better)</text>
+  <line x1="54" y1="342.0" x2="888" y2="342.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="46" y="346.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#475569">0%</text>
+  <line x1="54" y1="282.0" x2="888" y2="282.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="46" y="286.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#475569">25%</text>
+  <line x1="54" y1="222.0" x2="888" y2="222.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="46" y="226.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#475569">50%</text>
+  <line x1="54" y1="162.0" x2="888" y2="162.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="46" y="166.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#475569">75%</text>
+  <line x1="54" y1="102.0" x2="888" y2="102.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="46" y="106.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#475569">100%</text>
+  <line x1="54" y1="342" x2="888" y2="342" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="65.3" y="103.2" width="16" height="238.8" rx="2.5" fill="#2563EB"/>
+  <text x="73.3" y="99.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">100</text>
+  <rect x="83.3" y="170.9" width="16" height="171.1" rx="2.5" fill="#D97706"/>
+  <text x="91.3" y="167.4" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">71</text>
+  <rect x="101.3" y="162.7" width="16" height="179.3" rx="2.5" fill="#7C3AED"/>
+  <text x="109.3" y="159.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">75</text>
+  <rect x="119.3" y="340.0" width="16" height="2.0" rx="2.5" fill="#0D9488"/>
+  <text x="100.3" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="500" fill="#475569">min_p</text>
+  <rect x="158.0" y="102.7" width="16" height="239.3" rx="2.5" fill="#2563EB"/>
+  <text x="166.0" y="99.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">100</text>
+  <rect x="176.0" y="113.5" width="16" height="228.5" rx="2.5" fill="#D97706"/>
+  <text x="184.0" y="110.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">95</text>
+  <rect x="194.0" y="161.5" width="16" height="180.5" rx="2.5" fill="#7C3AED"/>
+  <text x="202.0" y="158.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">75</text>
+  <rect x="212.0" y="340.0" width="16" height="2.0" rx="2.5" fill="#0D9488"/>
+  <text x="193.0" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="500" fill="#475569">top_p</text>
+  <rect x="250.7" y="115.7" width="16" height="226.3" rx="2.5" fill="#2563EB"/>
+  <text x="258.7" y="112.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">94</text>
+  <rect x="268.7" y="170.2" width="16" height="171.8" rx="2.5" fill="#D97706"/>
+  <text x="276.7" y="166.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">72</text>
+  <rect x="286.7" y="221.0" width="16" height="121.0" rx="2.5" fill="#7C3AED"/>
+  <text x="294.7" y="217.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">50</text>
+  <rect x="304.7" y="340.0" width="16" height="2.0" rx="2.5" fill="#0D9488"/>
+  <text x="285.7" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="500" fill="#475569">DRY</text>
+  <rect x="343.3" y="191.3" width="16" height="150.7" rx="2.5" fill="#2563EB"/>
+  <text x="351.3" y="187.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">63</text>
+  <rect x="361.3" y="201.4" width="16" height="140.6" rx="2.5" fill="#D97706"/>
+  <text x="369.3" y="197.9" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">59</text>
+  <rect x="379.3" y="162.7" width="16" height="179.3" rx="2.5" fill="#7C3AED"/>
+  <text x="387.3" y="159.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">75</text>
+  <rect x="397.3" y="333.6" width="16" height="8.4" rx="2.5" fill="#0D9488"/>
+  <text x="378.3" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="500" fill="#475569">Typical</text>
+  <rect x="436.0" y="148.1" width="16" height="193.9" rx="2.5" fill="#2563EB"/>
+  <text x="444.0" y="144.6" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">81</text>
+  <rect x="454.0" y="162.7" width="16" height="179.3" rx="2.5" fill="#D97706"/>
+  <text x="462.0" y="159.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">75</text>
+  <rect x="472.0" y="163.7" width="16" height="178.3" rx="2.5" fill="#7C3AED"/>
+  <text x="480.0" y="160.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">74</text>
+  <rect x="490.0" y="301.2" width="16" height="40.8" rx="2.5" fill="#0D9488"/>
+  <text x="498.0" y="297.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">17</text>
+  <text x="471.0" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="500" fill="#475569">XTC</text>
+  <rect x="528.7" y="165.4" width="16" height="176.6" rx="2.5" fill="#2563EB"/>
+  <text x="536.7" y="161.9" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">74</text>
+  <rect x="546.7" y="184.8" width="16" height="157.2" rx="2.5" fill="#D97706"/>
+  <text x="554.7" y="181.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">66</text>
+  <rect x="564.7" y="334.1" width="16" height="7.9" rx="2.5" fill="#7C3AED"/>
+  <rect x="582.7" y="296.6" width="16" height="45.4" rx="2.5" fill="#0D9488"/>
+  <text x="590.7" y="293.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">19</text>
+  <text x="563.7" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="500" fill="#475569">Eta</text>
+  <rect x="614.0" y="102" width="84.7" height="240" rx="6" fill="#F0FDFA" opacity="0.75"/>
+  <rect x="621.3" y="299.8" width="16" height="42.2" rx="2.5" fill="#2563EB"/>
+  <text x="629.3" y="296.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">18</text>
+  <rect x="639.3" y="274.8" width="16" height="67.2" rx="2.5" fill="#D97706"/>
+  <text x="647.3" y="271.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">28</text>
+  <rect x="657.3" y="337.7" width="16" height="4.3" rx="2.5" fill="#7C3AED"/>
+  <text x="665.3" y="334.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">2</text>
+  <rect x="675.3" y="306.2" width="16" height="35.8" rx="2.5" fill="#0D9488"/>
+  <text x="683.3" y="302.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">15</text>
+  <text x="656.3" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" fill="#0F172A">GRAIL-SC</text>
+  <rect x="706.7" y="102" width="84.7" height="240" rx="6" fill="#F0FDFA" opacity="0.75"/>
+  <rect x="714.0" y="192.2" width="16" height="149.8" rx="2.5" fill="#2563EB"/>
+  <text x="722.0" y="188.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">62</text>
+  <rect x="732.0" y="158.6" width="16" height="183.4" rx="2.5" fill="#D97706"/>
+  <text x="740.0" y="155.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">76</text>
+  <rect x="750.0" y="164.2" width="16" height="177.8" rx="2.5" fill="#7C3AED"/>
+  <text x="758.0" y="160.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">74</text>
+  <rect x="768.0" y="271.7" width="16" height="70.3" rx="2.5" fill="#0D9488"/>
+  <text x="776.0" y="268.2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">29</text>
+  <text x="749.0" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" fill="#0F172A">GRAIL-SMC</text>
+  <rect x="799.3" y="102" width="84.7" height="240" rx="6" fill="#F0FDFA" opacity="0.75"/>
+  <rect x="806.7" y="280.3" width="16" height="61.7" rx="2.5" fill="#2563EB"/>
+  <text x="814.7" y="276.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">26</text>
+  <rect x="824.7" y="242.4" width="16" height="99.6" rx="2.5" fill="#D97706"/>
+  <text x="832.7" y="238.9" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">42</text>
+  <rect x="842.7" y="335.5" width="16" height="6.5" rx="2.5" fill="#7C3AED"/>
+  <text x="850.7" y="332.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">3</text>
+  <rect x="860.7" y="282.5" width="16" height="59.5" rx="2.5" fill="#0D9488"/>
+  <text x="868.7" y="279.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8" font-weight="600" fill="#0F172A">25</text>
+  <text x="841.7" y="359" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" fill="#0F172A">GRAIL-SC-SMC</text>
+  <text x="32" y="396" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#475569">All three GRAIL modes hit 0 antithesis across every prompt. GRAIL-SC-SMC hits 98.8% peak Mesmer P(Human) and 8.0/8.5/8.0 blind judge.</text>
+</svg>

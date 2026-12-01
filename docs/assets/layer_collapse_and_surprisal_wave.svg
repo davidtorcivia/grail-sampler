@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="410" viewBox="0 0 920 410" role="img">
+  <rect x="0.5" y="0.5" width="919" height="409" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="32" y="36" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#0F172A">Final-Layer Chat Tail Collapse &amp; Clause-Start Surprisal Wave</text>
+  <text x="32" y="55" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Left: Chat mode crushes rare-word tail mass in the final layers (50x Qwen3-4B, 107x Gemma-4-12B). Right: Clause-start rhythm.</text>
+  <text x="64" y="82" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0F172A">Tail Mass (&gt;5 nats %) Across Final 40% of Layers</text>
+  <line x1="64" y1="320.0" x2="459" y2="320.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="56" y="324.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">0%</text>
+  <line x1="64" y1="264.0" x2="459" y2="264.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="56" y="268.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">25%</text>
+  <line x1="64" y1="208.0" x2="459" y2="208.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="56" y="212.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">50%</text>
+  <line x1="64" y1="152.0" x2="459" y2="152.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="56" y="156.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">75%</text>
+  <line x1="64" y1="96.0" x2="459" y2="96.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="56" y="100.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">100%</text>
+  <line x1="64" y1="320" x2="459" y2="320" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="360.2" y="96" width="98.8" height="224" fill="#FEF2F2" opacity="0.85"/>
+  <polyline fill="none" stroke="#0D9488" stroke-width="2.2" points="102.4,168.9 212.1,240.3 267.0,288.4 321.8,306.9 376.7,300.8 431.6,312.9 459.0,283.6"/>
+  <circle cx="102.4" cy="168.9" r="3.0" fill="#0D9488"/>
+  <circle cx="212.1" cy="240.3" r="3.0" fill="#0D9488"/>
+  <circle cx="267.0" cy="288.4" r="3.0" fill="#0D9488"/>
+  <circle cx="321.8" cy="306.9" r="3.0" fill="#0D9488"/>
+  <circle cx="376.7" cy="300.8" r="3.0" fill="#0D9488"/>
+  <circle cx="431.6" cy="312.9" r="3.0" fill="#0D9488"/>
+  <circle cx="459.0" cy="283.6" r="3.0" fill="#0D9488"/>
+  <polyline fill="none" stroke="#DC2626" stroke-width="2.4" stroke-dasharray="6,3" points="102.4,148.0 212.1,223.6 267.0,215.5 321.8,277.4 376.7,288.9 431.6,308.4 459.0,319.4"/>
+  <circle cx="102.4" cy="148.0" r="3.0" fill="#DC2626"/>
+  <circle cx="212.1" cy="223.6" r="3.0" fill="#DC2626"/>
+  <circle cx="267.0" cy="215.5" r="3.0" fill="#DC2626"/>
+  <circle cx="321.8" cy="277.4" r="3.0" fill="#DC2626"/>
+  <circle cx="376.7" cy="288.9" r="3.0" fill="#DC2626"/>
+  <circle cx="431.6" cy="308.4" r="3.0" fill="#DC2626"/>
+  <circle cx="459.0" cy="319.4" r="3.0" fill="#DC2626"/>
+  <polyline fill="none" stroke="#2563EB" stroke-width="2.2" points="109.3,119.6 232.7,154.2 315.0,301.8 356.1,304.2 397.3,250.2 417.9,278.1 438.4,280.9 459.0,296.1"/>
+  <circle cx="109.3" cy="119.6" r="3.0" fill="#2563EB"/>
+  <circle cx="232.7" cy="154.2" r="3.0" fill="#2563EB"/>
+  <circle cx="315.0" cy="301.8" r="3.0" fill="#2563EB"/>
+  <circle cx="356.1" cy="304.2" r="3.0" fill="#2563EB"/>
+  <circle cx="397.3" cy="250.2" r="3.0" fill="#2563EB"/>
+  <circle cx="417.9" cy="278.1" r="3.0" fill="#2563EB"/>
+  <circle cx="438.4" cy="280.9" r="3.0" fill="#2563EB"/>
+  <circle cx="459.0" cy="296.1" r="3.0" fill="#2563EB"/>
+  <polyline fill="none" stroke="#7C3AED" stroke-width="2.6" stroke-dasharray="3,2" points="109.3,273.8 232.7,301.6 315.0,309.1 356.1,303.2 397.3,301.1 417.9,282.1 438.4,279.3 459.0,319.6"/>
+  <circle cx="109.3" cy="273.8" r="3.0" fill="#7C3AED"/>
+  <circle cx="232.7" cy="301.6" r="3.0" fill="#7C3AED"/>
+  <circle cx="315.0" cy="309.1" r="3.0" fill="#7C3AED"/>
+  <circle cx="356.1" cy="303.2" r="3.0" fill="#7C3AED"/>
+  <circle cx="397.3" cy="301.1" r="3.0" fill="#7C3AED"/>
+  <circle cx="417.9" cy="282.1" r="3.0" fill="#7C3AED"/>
+  <circle cx="438.4" cy="279.3" r="3.0" fill="#7C3AED"/>
+  <circle cx="459.0" cy="319.6" r="3.0" fill="#7C3AED"/>
+  <text x="64.0" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">60%</text>
+  <text x="162.7" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">70%</text>
+  <text x="261.5" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">80%</text>
+  <text x="360.3" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">90%</text>
+  <text x="459.0" y="336" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">100%</text>
+  <text x="261.5" y="350" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">Normalized Model Depth (Final Layer = 100%)</text>
+  <text x="453.0" y="114.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#0D9488">Qwen3 Raw L35: 16.3%</text>
+  <text x="453.0" y="128.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#2563EB">Gemma-4 Raw L47: 10.7%</text>
+  <text x="453.0" y="144.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#DC2626">Qwen3 Chat L35: 0.28% (50x drop)</text>
+  <text x="453.0" y="158.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#7C3AED">Gemma-4 Chat L47: 0.17% (107x!)</text>
+  <text x="532" y="82" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0F172A">Mean Surprisal (nats) by Clause Position</text>
+  <line x1="532" y1="320.0" x2="888" y2="320.0" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="524" y="324.0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">0.0</text>
+  <line x1="532" y1="270.2" x2="888" y2="270.2" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="524" y="274.2" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">1.0</text>
+  <line x1="532" y1="220.4" x2="888" y2="220.4" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="524" y="224.4" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">2.0</text>
+  <line x1="532" y1="170.7" x2="888" y2="170.7" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="524" y="174.7" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">3.0</text>
+  <line x1="532" y1="120.9" x2="888" y2="120.9" stroke="#F1F5F9" stroke-width="1"/>
+  <text x="524" y="124.9" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">4.0</text>
+  <line x1="532" y1="320" x2="888" y2="320" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="549.8" y="136.5" width="25" height="183.5" rx="3" fill="#0D9488"/>
+  <text x="562.3" y="132.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">3.69</text>
+  <rect x="578.8" y="185.1" width="25" height="134.9" rx="3" fill="#DC2626"/>
+  <text x="591.3" y="181.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">2.71</text>
+  <rect x="607.8" y="166.1" width="25" height="153.9" rx="3" fill="#2563EB"/>
+  <text x="620.3" y="162.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">3.09</text>
+  <text x="591.3" y="335" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">Clause Start</text>
+  <text x="591.3" y="347" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">(tok 0–2)</text>
+  <rect x="668.5" y="184.7" width="25" height="135.3" rx="3" fill="#0D9488"/>
+  <text x="681.0" y="180.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">2.72</text>
+  <rect x="697.5" y="224.5" width="25" height="95.5" rx="3" fill="#DC2626"/>
+  <text x="710.0" y="220.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">1.92</text>
+  <rect x="726.5" y="180.7" width="25" height="139.3" rx="3" fill="#2563EB"/>
+  <text x="739.0" y="176.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">2.80</text>
+  <text x="710.0" y="335" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">Mid Clause</text>
+  <text x="710.0" y="347" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">(tok 3–8)</text>
+  <rect x="787.2" y="182.7" width="25" height="137.3" rx="3" fill="#0D9488"/>
+  <text x="799.7" y="178.7" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">2.76</text>
+  <rect x="816.2" y="209.0" width="25" height="111.0" rx="3" fill="#DC2626"/>
+  <text x="828.7" y="205.0" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">2.23</text>
+  <rect x="845.2" y="174.9" width="25" height="145.1" rx="3" fill="#2563EB"/>
+  <text x="857.7" y="170.9" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="600" fill="#0F172A">2.92</text>
+  <text x="828.7" y="335" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">Late Clause</text>
+  <text x="828.7" y="347" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#475569">(tok 9+)</text>
+  <rect x="64" y="378" width="12" height="12" rx="2" fill="#0D9488"/>
+  <text x="82" y="388" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">Human (pre-2020)</text>
+  <rect x="202.0" y="378" width="12" height="12" rx="2" fill="#DC2626"/>
+  <text x="220.0" y="388" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">std_minp (stock)</text>
+  <rect x="340.0" y="378" width="12" height="12" rx="2" fill="#2563EB"/>
+  <text x="358.0" y="388" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#0F172A">GRAIL-SC (stock)</text>
+</svg>
