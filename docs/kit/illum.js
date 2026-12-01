@@ -73,7 +73,7 @@ let createWriter, supported = () => false, inkLetter, letterWriter, settle = () 
 // the code's own lines (starts: a line the box wraps runs on unruled).
 // (Order matters: the registry's style list keeps Draft, Occult, Astrology and Tarot where they stood, before Blackletter;
 // Draft stands where Cyber stood, and ?style=cyber, retired, is Draft.)
-export const WRITTEN = { draft: './styles/draft.js?v=2', occult: './styles/occult.js', astrology: './styles/astrology.js', tarot: './styles/tarot.js', blackletter: './styles/blackletter.js', kelmscott: './styles/kelmscott.js', nouveau: './styles/nouveau.js', insular: './styles/insular.js', deco: './styles/deco.js', choirbook: './styles/choirbook.js', copperplate: './styles/copperplate.js', rock: './styles/rock.js', plotter: './styles/plotter.js', riso: './styles/riso.js', typewriter: './styles/typewriter.js', sumi: './styles/sumi.js' };
+export const WRITTEN = { draft: './styles/draft.js?v=3', occult: './styles/occult.js', astrology: './styles/astrology.js', tarot: './styles/tarot.js', blackletter: './styles/blackletter.js', kelmscott: './styles/kelmscott.js', nouveau: './styles/nouveau.js', insular: './styles/insular.js', deco: './styles/deco.js', choirbook: './styles/choirbook.js', copperplate: './styles/copperplate.js', rock: './styles/rock.js', plotter: './styles/plotter.js', riso: './styles/riso.js', typewriter: './styles/typewriter.js', sumi: './styles/sumi.js' };
 const own = {}; let regP = null, engP = null;
 const put = k => { STYLES[k] = own[k]; if (k === 'draft') Object.defineProperty(STYLES, 'cyber', { value: own.draft, enumerable: false, configurable: true }); };
 export const loadRegistry = () => regP ??= Promise.all([import('./wayfinding.js'), import('./initials.js'), import('./frames.js')])
@@ -275,9 +275,9 @@ function walk(root, sheet, c) {
   // quote's too), an aside's and code's lines)
   root.querySelectorAll(sel.quote).forEach((bq, k) => { const b = rel(bq, o), ft = bq.querySelector('footer');
     frame(bq, 'quote', (u, g, rich, w) => ({ x: b[0] + u * .9, lines: linesOf(bq, o, w), u, g, seed: s(10 + k), rich, ...w && { box: b, foot: ft && rel(ft, o)[1], limit: [0, o.width], n: chapterOf(bq) || 1 } })); });
-  root.querySelectorAll(sel.figure).forEach((fg, k) => frame(fg, 'figure', (u, g, rich, w) => { const cap = fg.querySelector('figcaption');
+  root.querySelectorAll(sel.figure).forEach((fg, k) => frame(fg, 'figure', (u, g, rich, w) => { const cap = fg.querySelector('figcaption:not(.sr-only)');
     const fr = rel(fg, o), cs = getComputedStyle(fg);
-    return { box: rel(fg.querySelector('svg, img, canvas') ?? fg, o), u, g, seed: s(20 + k), rich, ...w && { cap: cap && rel(cap, o)[3], caption: cap && rel(cap, o), n: chapterOf(fg) || 1, limit: [0, o.width], room: [fr[1] - parseFloat(cs.marginTop), fr[3] + parseFloat(cs.marginBottom)] } }; }));
+    return { box: rel(fg.querySelector('svg, img, canvas') ?? fg, o), u, g, seed: s(20 + k), rich, ...w && { cap: cap && rel(cap, o)[3], caption: cap && rel(cap, o), title: fg.dataset.title || null, sub: fg.dataset.sub || null, n: chapterOf(fg) || 1, limit: [0, o.width], room: [fr[1] - parseFloat(cs.marginTop), fr[3] + parseFloat(cs.marginBottom)] } }; }));
   root.querySelectorAll(sel.aside).forEach((a, k) => frame(a, 'aside', (u, g, rich, w) => ({ box: rel(a, o), u, g, seed: s(30 + k), rich, ...w && { n: chapterOf(a) || 1, lines: linesOf(a, o, true) } })));
   root.querySelectorAll(sel.pull).forEach((p, k) => { const L = linesOf(p, o, W8(p)), m = [text.left - o.left, 0, text.right - o.left];
     frame(p, 'pull', (u, _, rich, w) => ({ cx: (m[0] + m[2]) / 2, yTop: L[0].top - u * 2.2, yBot: L.at(-1).base + u * 2.6, measure: m[2] - m[0], lines: L, u, seed: s(40 + k), rich, ...w && { n: chapterOf(p) } })); });

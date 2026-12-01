@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=4" />
   <script src="theme.js"></script>
 </head>
 <body>
@@ -191,11 +191,11 @@
           <button class="plate-tab" type="button" data-plate="4">05 Component Ablation</button>
         </div>
 
-        <figure class="draft-fig">
+        <figure class="draft-fig" id="plate-fig" data-title="FIG 01: GRAIL &amp; GRAIL-SC PIPELINE" data-sub="INTRA-WORD CLAMPING SEPARATED FROM FISHER-RAO WORD-START SELECTION">
           <div class="plate-frame">
             <img id="plate-img" src="assets/tail_split_architecture.svg" alt="GRAIL and GRAIL-SC logit pipeline architecture" />
           </div>
-          <figcaption id="plate-cap">
+          <figcaption class="sr-only" id="plate-cap">
             FIG 01 // Single-stream GRAIL and dual-stream GRAIL-SC pipeline: strict intra-word clamping separates spelling
             integrity from Fisher-Rao bounded word-boundary selection.
           </figcaption>
@@ -777,7 +777,7 @@
   </footer>
 
   <script src="samples.js"></script>
-  <script type="module" src="rubric.js?v=2"></script>
+  <script type="module" src="rubric.js?v=3"></script>
   <script>
     (function () {
       var INSTALL_SNIPPETS = {
@@ -959,31 +959,47 @@
         {
           src: "assets/tail_split_architecture.svg",
           alt: "GRAIL and GRAIL-SC logit pipeline architecture",
+          title: "FIG 01: GRAIL & GRAIL-SC PIPELINE",
+          sub: "INTRA-WORD CLAMPING SEPARATED FROM FISHER-RAO WORD-START SELECTION",
           cap: "FIG 01 // Single-stream GRAIL and dual-stream GRAIL-SC pipeline: strict intra-word clamping separates spelling integrity from Fisher-Rao bounded word-boundary selection."
         },
         {
           src: "assets/layer_collapse_and_surprisal_wave.svg",
           alt: "Final-layer chat tail collapse and clause-start surprisal wave",
+          title: "FIG 02: FINAL-LAYER COLLAPSE & CLAUSE-START WAVE",
+          sub: "50X QWEN3-4B & 107X GEMMA-4-12B TAIL DROP + 0.97-NAT CLAUSE PEAK",
           cap: "FIG 02 // Logit-lens probes show chat templates holding rich lexical entropy through 90–98% of depth before collapsing the >5-nat rare-word tail 50×–107× in the final layers."
         },
         {
           src: "assets/baseline_head_to_head.svg",
           alt: "9-sampler head-to-head comparison on unmodified Qwen3.6-35B-A3B",
+          title: "FIG 03: 9-SAMPLER HEAD-TO-HEAD",
+          sub: "MIN-P, TOP-P, DRY, TYPICAL, XTC, ETA VS. GRAIL ON QWEN3.6-35B",
           cap: "FIG 03 // Head-to-head comparison against published samplers (min_p, top_p, DRY, Typical, XTC, Eta) on identical unmodified Qwen3.6-35B-A3B weights."
         },
         {
           src: "assets/v07_speed_and_memory.svg",
           alt: "Throughput and memory comparison on Apple Silicon MLX",
+          title: "FIG 04: THROUGHPUT & MEMORY",
+          sub: "SINGLE-SYNC MLX (40.2 TOK/S, 99.3 PCT) & JL-128 FP16 (63.6 MB)",
           cap: "FIG 04 // Single-sync GPU execution with 128-dim FP16 semantic tables (63.6 MB for a 248k vocabulary) and Top-K-First dynamic masking."
         },
         {
           src: "assets/leave_one_out_ablation.svg",
           alt: "Leave-one-out ablation across GRAIL mechanisms",
+          title: "FIG 05: LEAVE-ONE-OUT ABLATION",
+          sub: "56-ESSAY COMPONENT ISOLATION: SUBWORD SPLIT, ANTI-ECHO & XTC",
           cap: "FIG 05 // Leave-one-out ablation isolating each mechanism's contribution to rare-word tail restoration, stem anti-echo, and detector clearance."
         }
       ];
+      var plateFig = document.getElementById("plate-fig");
       var plateImg = document.getElementById("plate-img");
       var plateCap = document.getElementById("plate-cap");
+      if (plateImg) {
+        plateImg.addEventListener("load", function () {
+          if (window.redrawRubric) window.redrawRubric("still");
+        });
+      }
       document.querySelectorAll(".plate-tab").forEach(function (tab) {
         tab.addEventListener("click", function () {
           var idx = parseInt(tab.getAttribute("data-plate"), 10);
@@ -995,7 +1011,11 @@
           plateImg.src = p.src;
           plateImg.alt = p.alt;
           plateCap.textContent = p.cap;
-          if (window.redrawRubric) window.redrawRubric();
+          if (plateFig) {
+            plateFig.dataset.title = p.title;
+            plateFig.dataset.sub = p.sub;
+          }
+          if (window.redrawRubric) window.redrawRubric("still");
         });
       });
 

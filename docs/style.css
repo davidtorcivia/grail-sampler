@@ -197,9 +197,20 @@ aside.draft-note p {
   color: var(--ink-mid);
   margin: 0;
 }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 figure.draft-fig {
-  margin: 3.2em 0 3.6em;
-  padding: 2.2em 1.8em 1.6em;
+  margin: 2.6em 0 3.4em;
+  padding: 2em 1.8em 3.6em;
 }
 figure.draft-fig .plate-frame {
   background: transparent;
@@ -215,7 +226,7 @@ figure.draft-fig figcaption {
 }
 @media (max-width: 680px) {
   hr.draft-cut { height: 3.6em; }
-  figure.draft-fig { margin: 2.6em 0 3em; padding: 1.6em 0.8em 1.2em; }
+  figure.draft-fig { margin: 2.2em 0 2.8em; padding: 1.4em 0.8em 3.2em; }
   figure.draft-fig figcaption { margin-top: 4.2em; }
   aside.draft-note { padding: 1.3em 1.1em 1em; }
 }

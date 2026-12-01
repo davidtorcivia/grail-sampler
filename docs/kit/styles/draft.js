@@ -448,7 +448,7 @@ function phantom(a, b, W, seed) { const L = Math.hypot(b[0] - a[0], b[1] - a[1])
 // (caption: the caption's box; where it comes up under the boundary, the name and scale are lettered below it instead, the
 // scale left off where the page's room (room: [top, bottom], two x-heights kept clear of what follows) will not take it,
 // and both where it will not take the name)
-function figure({ box, u, seed = 1, n = 1, caption = null, room = null, limit = null, rich = .5 }) {
+function figure({ box, u, seed = 1, n = 1, caption = null, room = null, limit = null, rich = .5, title = null, sub = null }) {
   const { thin } = weights(u), [X0, Y0, X1, Y1] = box, p = u * 1.4, B = [X0 - p, Y0 - p, X1 + p, Y1 + p], marks = [];
   for (const [a, b, i] of [[[B[0], B[1]], [B[2], B[1]], 1], [[B[2], B[1]], [B[2], B[3]], 2], [[B[2], B[3]], [B[0], B[3]], 3], [[B[0], B[3]], [B[0], B[1]], 4]]) marks.push(...phantom(a, b, thin, seed + i * 40));
   // (fine: the detail's width dimensioned over it; lavish: its height too, at its right, the figure read from the foot of
@@ -463,13 +463,17 @@ function figure({ box, u, seed = 1, n = 1, caption = null, room = null, limit = 
       ...letter(th, xd, my + dc / 2, dc, thin, { align: 'center', seed: seed + 308 }), { arrows: [arrow([xd, Y0 + thin * .5], [0, -1], al), arrow([xd, Y1 - thin * .5], [0, 1], al)] }); }
   const letters = dims.flatMap(d => d.arrows ?? []); marks.push(...dims.filter(d => !d.arrows));
   if (rich < .25) return { marks, letters };   // (plain: the boundary alone)
-  const c1 = Math.max(7.5, u * 1.05), c2 = Math.max(6.5, u * .8), cx = (X0 + X1) / 2, t1 = 'DETAIL ' + SECT[(n + 1 + pick('detail', [0, 2, 4, 6], 0)) % SECT.length], w1 = textWidth(t1, c1);
+  const c1Raw = Math.max(7.5, u * 1.05), c2Raw = Math.max(6.2, u * .78), cx = (X0 + X1) / 2, maxW = Math.max(80, (X1 - X0) * .96);
+  const t1 = title ? title.toUpperCase() : ('DETAIL ' + SECT[(n + 1 + pick('detail', [0, 2, 4, 6], 0)) % SECT.length]);
+  const c1 = Math.min(c1Raw, c1Raw * maxW / Math.max(1, textWidth(t1, c1Raw))), w1 = textWidth(t1, c1);
+  const t2 = sub ? sub.toUpperCase() : pick('fig-scale', ['SCALE 2:1', 'SCALE 3:1', 'SCALE 4:1', 'SCALE 3:2'], 'SCALE 2:1');
+  const c2 = Math.min(c2Raw, c2Raw * maxW / Math.max(1, textWidth(t2, c2Raw)));
   let b1 = B[3] + u * 1.2 + c1; const foot = b => b + c1 * .32 + u * .7 + c2 * 1.35;
   if (caption && caption[1] < foot(b1) + u * .4) { b1 = caption[3] + u * .9 + c1;
     if (room && b1 + c1 * .35 + u * 2 > room[1]) return { marks, letters };
     if (room && foot(b1) + u * 2 > room[1]) { marks.push(...lettered(t1, cx, b1, c1, Math.max(1.3, thin), { align: 'center', seed: seed + 5 }), line([cx - w1 / 2, b1 + c1 * .32], [cx + w1 / 2, b1 + c1 * .32], thin, { seed: seed + 6 })); return { marks, letters }; } }
   marks.push(...lettered(t1, cx, b1, c1, Math.max(1.3, thin), { align: 'center', seed: seed + 5 }), line([cx - w1 / 2, b1 + c1 * .32], [cx + w1 / 2, b1 + c1 * .32], thin, { seed: seed + 6 }));
-  if (rich >= .5) marks.push(...lettered(pick('fig-scale', ['SCALE 2:1', 'SCALE 3:1', 'SCALE 4:1', 'SCALE 3:2'], 'SCALE 2:1'), cx, b1 + c1 * .32 + u * .7 + c2, c2, Math.max(1.3, thin * .9), { align: 'center', seed: seed + 7 }));
+  if (rich >= .5) marks.push(...lettered(t2, cx, b1 + c1 * .32 + u * .7 + c2, c2, Math.max(1.3, thin * .9), { align: 'center', seed: seed + 7 }));
   return { marks, letters };
 }
 // code: a parts list: the code's lines its rows, ruled thin between; a column of item numbers at the left; the head row

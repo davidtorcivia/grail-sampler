@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=4" />
   <script src="theme.js"></script>
 </head>
 <body>
@@ -75,9 +75,9 @@
 <li><strong>Final-Layer Chat Tail Collapse &amp; Nominalization Drift:</strong> Post-trained chat models concentrate probability on Latinate nominalizations (<code>manifestation</code>, <code>oscillation</code>, <code>operational</code>, <code>paradigm</code>) and discourse signposts (<code>Furthermore</code>, <code>Ultimately</code>), while final layers under chat templates collapse $&gt;5$-nat mass $50\times\text{–}107\times$ relative to document continuation.</li>
 </ol>
 <p><code>GRAIL</code> and <code>GRAIL-SC</code> address these four distortions in logit space using only the model&#x27;s next-token logits $z_t \in \mathbb{R}^{|V|}$, its tokenizer vocabulary, and (optionally) its own $L_2$-normalized unembedding matrix $W_{\text{norm}} \in \mathbb{R}^{|V| \times d}$, requiring <code>0 MB</code> extra weights and <code>0</code> model hooks.</p>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 01: GRAIL &amp; GRAIL-SC PIPELINE" data-sub="INTRA-WORD CLAMPING SEPARATED FROM FISHER-RAO WORD-START SELECTION">
   <div class="plate-frame"><img src="assets/tail_split_architecture.svg" alt="GRAIL and GRAIL-SC Pipeline" /></div>
-  <figcaption>FIG 01 // GRAIL and GRAIL-SC Pipeline</figcaption>
+  <figcaption class="sr-only">FIG 01 // GRAIL and GRAIL-SC Pipeline</figcaption>
 </figure>
 </section>
 
@@ -396,9 +396,9 @@
 </tr>
 </tbody></table></div>
 <h3 id="6-3-throughput-memory-apple-silicon-mlx-pytorch-mps">6.3 Throughput &amp; Memory (Apple Silicon MLX &amp; PyTorch MPS)</h3>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 02: THROUGHPUT &amp; MEMORY" data-sub="SINGLE-SYNC MLX (40.2 TOK/S, 99.3 PCT) &amp; JL-128 FP16 (63.6 MB)">
   <div class="plate-frame"><img src="assets/v07_speed_and_memory.svg" alt="GRAIL Throughput and Memory Optimization" /></div>
-  <figcaption>FIG 02 // GRAIL Throughput and Memory Optimization</figcaption>
+  <figcaption class="sr-only">FIG 02 // GRAIL Throughput and Memory Optimization</figcaption>
 </figure>
 <div class="table-scroll"><table class="data-table"><thead><tr>
 <th>Mode (Apple Silicon MLX, <code>JL-128</code> <code>63.6–67.1 MB</code>)</th>
@@ -465,9 +465,9 @@
 </tr>
 </tbody></table></div>
 <h3 id="6-4-head-to-head-vs-published-baselines-stock-qwen3-6-35b-a3b">6.4 Head-to-Head vs. Published Baselines (Stock <code>Qwen3.6-35B-A3B</code>)</h3>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 03: 9-SAMPLER HEAD-TO-HEAD" data-sub="MIN-P, TOP-P, DRY, TYPICAL, XTC, ETA VS. GRAIL ON QWEN3.6-35B">
   <div class="plate-frame"><img src="assets/baseline_head_to_head.svg" alt="9-Sampler Head-to-Head" /></div>
-  <figcaption>FIG 03 // 9-Sampler Head-to-Head</figcaption>
+  <figcaption class="sr-only">FIG 03 // 9-Sampler Head-to-Head</figcaption>
 </figure>
 <p>Mean across 4 raw-document prompts (2 technical, 2 literary) on identical stock <code>Qwen3.6-35B-A3B</code> weights, judged blindly by <code>Gemma-4-12B-it</code>:</p>
 <div class="table-scroll"><table class="data-table"><thead><tr>
@@ -638,24 +638,24 @@
 </tr>
 </tbody></table></div>
 <h3 id="6-6-cross-architecture-stock-validation-clean-chat-sweep-ablations">6.6 Cross-Architecture Stock Validation, Clean Chat Sweep &amp; Ablations</h3>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 04: CROSS-ARCHITECTURE STOCK BENCHMARK" data-sub="138 ESSAYS ACROSS QWEN3-4B, SMOLLM2-1.7B, INKLING-2 &amp; QWEN3.6-35B">
   <div class="plate-frame"><img src="assets/cross_arch_benchmark.svg" alt="Cross-Architecture Stock Benchmark" /></div>
-  <figcaption>FIG 04 // Cross-Architecture Stock Benchmark</figcaption>
+  <figcaption class="sr-only">FIG 04 // Cross-Architecture Stock Benchmark</figcaption>
 </figure>
 <p>Across 138 raw-document essays on four stock architectures (<code>Qwen3-4B</code>, <code>SmolLM2-1.7B</code>, <code>Inkling-2-Mini</code>, <code>Qwen3.6-35B-A3B</code>), <code>GRAIL</code> and <code>GRAIL-SC</code> cut <code>Desklib</code> AI scores by $50\text{–}79$ percentage points (<code>99.8% → 35.9%</code> on <code>Qwen3-4B</code>, <code>99.9% → 23.2%</code> on <code>SmolLM2-1.7B</code>, <code>73.0% → 22.4%</code> on <code>Inkling-2-Mini</code>, <code>99.5% → 20.5%</code> on <code>Qwen3.6-35B-A3B</code>) and cut morphological stem echo by $30\%\text{–}56\%$.</p>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 05: CLEAN CHAT-MODE 3-ENCODER SWEEP" data-sub="DESKLIB, TMR &amp; MODERNBERT ON STOCK QWEN3.6-35B &amp; GEMMA-4-12B">
   <div class="plate-frame"><img src="assets/step89_stock_3encoder_sweep.svg" alt="Clean Chat-Mode 3-Encoder Sweep" /></div>
-  <figcaption>FIG 05 // Clean Chat-Mode 3-Encoder Sweep</figcaption>
+  <figcaption class="sr-only">FIG 05 // Clean Chat-Mode 3-Encoder Sweep</figcaption>
 </figure>
 <p>In clean chat mode (<code>enable_thinking = False</code>), single-stream <code>GRAIL</code> reduced <code>Qwen3.6-35B-A3B</code> <code>Desklib</code> from <code>95.2% → 45.1%</code>, <code>TMR</code> from <code>35.7% → 3.4%</code>, and <code>ModernBERT</code> from <code>98.8% → 3.8%</code> (<code>GRAIL-SC</code>: <code>24.3% / 2.9% / 3.9%</code>, sweeping <code>798</code>-word B-trees to <code>4.3% / 1.6% / 1.4%</code>), and reduced <code>Gemma-4-12B-it</code> from <code>97.2% / 65.6% / 98.7%</code> to <code>57.3% / 32.7% / 37.3%</code> (<code>nom%</code> <code>5.1% → 3.0%</code>, <code>Stem Echo</code> <code>0.250 → 0.139</code>).</p>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 06: LEAVE-ONE-OUT ABLATION" data-sub="56-ESSAY COMPONENT ISOLATION: SUBWORD SPLIT, ANTI-ECHO &amp; XTC">
   <div class="plate-frame"><img src="assets/leave_one_out_ablation.svg" alt="Leave-One-Out Ablation" /></div>
-  <figcaption>FIG 06 // Leave-One-Out Ablation</figcaption>
+  <figcaption class="sr-only">FIG 06 // Leave-One-Out Ablation</figcaption>
 </figure>
 <p>A 56-essay leave-one-out ablation established that Subword Split ($13\times$ <code>Mesmer</code> drop when removed on <code>Artaud</code>), Stem Anti-Echo ($8\times$ <code>Mesmer</code> drop, $+27\%\text{–}41\%$ stem echo), and Opening Forks ($+14.2\text{ pp}$ <code>Desklib</code> on <code>Qwen3-4B</code>) are universally load-bearing. <code>Cliff-Flip + PhaVE-XTC</code> showed a phase split: removing it hurts collapsed stock RLHF (<code>+16.4 pp</code> Desklib on <code>Qwen3-4B</code>), while gating it off on expressive prose (<code>Artaud</code>, $&gt;5$-nat mass $\ge 15\%$) lifts <code>Mesmer</code> $2.9\times$ ($7.9\% \to 22.8\%$), motivating <code>adaptive_cliff_xtc = True</code>.</p>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 07: GOLDILOCKS THERMOSTAT SWEEP" data-sub="64-TOKEN SURPRISAL BAND (2.15-2.68 NATS) &amp; NEGATIVE CONTROLS">
   <div class="plate-frame"><img src="assets/goldilocks_thermostat_sweep.svg" alt="Goldilocks Thermostat Sweep" /></div>
-  <figcaption>FIG 07 // Goldilocks Thermostat Sweep</figcaption>
+  <figcaption class="sr-only">FIG 07 // Goldilocks Thermostat Sweep</figcaption>
 </figure>
 <p>In our 24-essay thermostat sweep on <code>Artaud</code>, <code>GrailConfig.goldilocks()</code> (<code>flat_temp_boost = 0.20</code>, <code>hot_temp_cool = 0.12</code>, <code>kl_budget = 0.24</code>) reached <code>4/4 Slop = 1.000</code>, <code>4/4 anti = 0</code>, <code>Desklib = 0.7%</code>, <code>TMR = 1.9%</code>, technical <code>ModernBERT = 1.6%</code>, and peak <code>Mesmer = 97.2%</code> human (<code>963w</code>). Negative findings: aggressive <code>flat_temp_boost = 0.32</code> and forced short-sentence injection (<code>bursty_cadence</code>) collapsed <code>Mesmer</code> from $54.9\% \to 1.7\%\text{–}1.9\%$ and were excluded.</p>
 <h3 id="6-7-fine-tuned-weights-artaud-grail-long-horizon-verification-1-000-words">6.7 Fine-Tuned Weights: <code>Artaud + GRAIL</code> &amp; Long-Horizon Verification (<code>1,000+</code> Words)</h3>
@@ -730,9 +730,9 @@
 <p><i>*Measured prior to the single-sync MLX kernel rewrite; single-stream <code>GRAIL</code> on <code>Artaud</code> runs at <code>54.0 tok/s</code> under <code>v0.14.0</code>.</i></p>
 <p>On $1{,}000+$-word runs past Pangram 4.1&#x27;s high-accuracy threshold, <code>Artaud + GRAIL</code> scored <strong><code>100% HUMAN</code></strong> on live Pangram 4.1 (<code>1,098w</code>: <code>Mesmer 47.3% / Desklib 0.1% / TMR 1.4% / ModernBERT 1.6% / Slop 1.000</code>) and <strong><code>96% HUMAN</code></strong> on <code>1,075w</code> (<code>91.9%</code> <code>Mesmer</code> human).</p>
 <h3 id="6-8-cross-family-mechanistic-diagnostics-final-layer-tail-collapse-clause-start-wave">6.8 Cross-Family Mechanistic Diagnostics: Final-Layer Tail Collapse &amp; Clause-Start Wave</h3>
-<figure class="draft-fig">
+<figure class="draft-fig" data-title="FIG 08: FINAL-LAYER COLLAPSE &amp; CLAUSE-START WAVE" data-sub="50X QWEN3-4B &amp; 107X GEMMA-4-12B TAIL DROP + 0.97-NAT CLAUSE PEAK">
   <div class="plate-frame"><img src="assets/layer_collapse_and_surprisal_wave.svg" alt="Cross-Family Final-Layer Tail Collapse and Clause-Start Surprisal Wave" /></div>
-  <figcaption>FIG 08 // Cross-Family Final-Layer Tail Collapse and Clause-Start Surprisal Wave</figcaption>
+  <figcaption class="sr-only">FIG 08 // Cross-Family Final-Layer Tail Collapse and Clause-Start Surprisal Wave</figcaption>
 </figure>
 <ol>
 <li><strong>Cross-Family Final-Layer Tail Collapse:</strong> Projecting intermediate hidden states through <code>norm + lm_head</code> confirms the same mechanism across two unrelated families:<ul><li><strong><code>Qwen3-4B-Instruct</code> (36 layers):</strong> Through Layer 32 ($89\%$ depth), chat mode holds $H = 2.74$ and $13.89\%$ $&gt;5$-nat mass (vs. $8.58\%$ for document mode). Across layers $32 \to 35$, chat entropy drops $18\times$ ($2.74 \to 0.15$) and $&gt;5$-nat mass drops <strong>$50\times$</strong> ($13.89\% \to 0.28\%$ vs. $16.26\%$ in document mode).</li><li><strong><code>Gemma-4-12B-it</code> (48 layers):</strong> Through Layer 46 ($98\%$ depth), chat mode holds $H = 2.861$ and $18.17\%$ $&gt;5$-nat mass. Inside <strong>Layer 47 alone</strong>, chat-RLHF crushes $&gt;5$-nat mass <strong>$107\times$</strong> down to $0.17\%$ ($H = 0.718$, $63\times$ below document mode&#x27;s $10.69\%$).</li><li><strong>Negative Controls (KV Masking &amp; Residual Damping):</strong> Zeroing <code>&lt;|im_start|&gt;assistant</code> / <code>&lt;|turn&gt;model</code> KV entries after prefill left chat <code>Mesmer</code> at $0.0\%$ on both <code>Qwen3.6</code> (DeltaNet + attention) and <code>Gemma-4</code> (pure attention). Bluntly damping the final-layer residual delta ($h_{L-3} + 0.65(h_L - h_{L-3})$) dropped <code>Gemma-4</code> <code>TMR</code> to $2.4\%$ and <code>ModernBERT</code> to $1.7\%$, yet verbatim inspection exposed multilingual token leakage (<i>&quot;sistema&#x27;buffer... bloques... velocidad... struttura... leitura&quot;</i>). Similarly, subtracting the top final-layer SVD shift direction ($85.8\%$ variance on <code>Qwen3.6</code>) lifted token-0 chat tail from $4.2\% \to 13.3\%$ while leaving chat <code>Mesmer</code> at $0.0\%$. These controls confirm that the final layer couples RLHF peak-sharpening with language alignment and establish logit-space contrastive subtraction (<code>GRAIL-SC</code>) as the clean zero-hook intervention.</li></ul></li>
@@ -799,7 +799,7 @@
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
-  <script type="module" src="rubric.js?v=2"></script>
+  <script type="module" src="rubric.js?v=3"></script>
   <script>
     window.addEventListener("load", function () {
       if (typeof window.renderMathInElement === "function") {
