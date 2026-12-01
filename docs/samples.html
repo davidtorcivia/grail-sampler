@@ -3,80 +3,77 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>10 Full Side-by-Side Samples — GRAIL Sampler</title>
-  <meta name="description" content="Ten full-length unedited side-by-side prose comparisons of min_p vs GRAIL across Qwen3.6-35B, Gemma-4-12B-it, and Meta-Llama-3.1-8B-Instruct." />
+  <title>10 Full Samples — GRAIL Sampler</title>
+  <meta name="description" content="Ten unedited outputs produced by unmodified Qwen3.6-35B, Gemma-4-12B-it, and Meta-Llama-3.1-8B paired side by side: min_p vs. GRAIL." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="theme.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="index.html">GRAIL <span class="brand-ver">v0.14.0</span></a>
-      <nav class="nav">
+  <header class="mast">
+    <div class="mast-inner">
+      <a class="wordmark" href="index.html">GRAIL<i>.</i></a>
+      <nav class="nav" aria-label="Primary">
         <a href="index.html">Overview</a>
-        <a href="samples.html" class="active">10 Full Samples</a>
-        <a href="docs.html">Documentation</a>
+        <a href="samples.html" class="active">Samples</a>
+        <a href="docs.html">Docs</a>
         <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
         <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
-        <button id="theme-toggle" class="theme-btn" type="button" onclick="toggleTheme()">Dark</button>
+        <button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()">Dark</button>
       </nav>
     </div>
   </header>
 
-  <main>
-    <section class="hero" style="padding-bottom: 32px;">
-      <div class="container">
-        <p class="eyebrow">Anthology · 10 Full-Length Unedited Comparisons</p>
-        <h1>Full side-by-side transcripts.</h1>
-        <p class="lead">
-          Ten complete multi-paragraph outputs (245–589 words each) across literary essays, systems engineering,
-          biological science, observational prose, and craft writing on three unmodified public model families:
-          <code>Qwen3.6-35B-A3B</code>, <code>Gemma-4-12B-it</code>, and <code>Meta-Llama-3.1-8B-Instruct</code>.
-          Every GRAIL transcript is paired verbatim with the exact <code>min_p</code> baseline on the same model and prompt.
-        </p>
+  <main class="wrap" style="padding-top: clamp(48px, 6vw, 76px); padding-bottom: 64px;">
+    <div class="band-head" style="margin-bottom: 32px;">
+      <h2>Ten unedited <em>specimens</em>.</h2>
+      <p>
+        Ten unedited outputs produced by the unmodified public models <code>Qwen3.6-35B</code>,
+        <code>Gemma-4-12B-it</code>, and <code>Meta-Llama-3.1-8B</code>, paired side by side. For each item, the left
+        output is generated with standard <code>min_p</code> sampling, and the right output is generated with GRAIL,
+        both using identical prompts and model weights.
+      </p>
+    </div>
 
-        <div class="controls-bar">
-          <div class="pill-group" id="domain-filters">
-            <button class="pill active" type="button" data-domain="all">All Domains (10)</button>
-            <button class="pill" type="button" data-domain="literary">Literary &amp; Observation</button>
-            <button class="pill" type="button" data-domain="systems">Systems Engineering</button>
-            <button class="pill" type="button" data-domain="science">Science</button>
-            <button class="pill" type="button" data-domain="essay">Personal &amp; Craft Essay</button>
-          </div>
-          <div class="pill-group" id="model-filters">
-            <button class="pill active" type="button" data-model="all">All Models</button>
-            <button class="pill" type="button" data-model="qwen36">Qwen3.6-35B</button>
-            <button class="pill" type="button" data-model="gemma4">Gemma-4-12B-it</button>
-            <button class="pill" type="button" data-model="llama3">Llama-3.1-8B</button>
-          </div>
-          <div class="pill-group">
-            <button class="pill active" type="button" id="view-side">Side by Side</button>
-            <button class="pill" type="button" id="view-reader">Reader View</button>
-          </div>
-        </div>
-
-        <div class="jump-list" id="jump-list"></div>
+    <div class="filter-strip">
+      <div class="filter-group" id="domain-filters" aria-label="Filter by domain">
+        <button class="f-btn active" type="button" data-domain="all">All 10</button>
+        <button class="f-btn" type="button" data-domain="literary">Literary</button>
+        <button class="f-btn" type="button" data-domain="systems">Systems</button>
+        <button class="f-btn" type="button" data-domain="science">Science</button>
+        <button class="f-btn" type="button" data-domain="essay">Essay</button>
       </div>
-    </section>
 
-    <section style="padding-top: 28px;">
-      <div class="container">
-        <div id="anthology-host"></div>
-        <p style="font-size: 0.84rem; color: var(--muted); max-width: 78ch;">
-          Note: All transcripts are verbatim outputs from unmodified public checkpoints. Where a run hit its fixed token
-          budget mid-sentence, only the incomplete trailing fragment is trimmed to the last complete sentence for
-          readability; all detector and judge metrics reflect the raw unedited output.
-        </p>
+      <div class="filter-group" id="model-filters" aria-label="Filter by model">
+        <button class="f-btn active" type="button" data-model="all">All Models</button>
+        <button class="f-btn" type="button" data-model="qwen36">Qwen3.6-35B</button>
+        <button class="f-btn" type="button" data-model="gemma4">Gemma-4-12B</button>
+        <button class="f-btn" type="button" data-model="llama3">Llama-3.1-8B</button>
       </div>
-    </section>
+
+      <div class="mode-switch">
+        <button class="mode-opt active" type="button" id="mode-split">Split</button>
+        <button class="mode-opt" type="button" id="mode-flip">Flip</button>
+        <button class="mode-opt" type="button" id="mode-tells" aria-pressed="false">Spotlight Tells</button>
+      </div>
+    </div>
+
+    <nav class="anthology-index" id="anth-toc" aria-label="Essay index"></nav>
+
+    <div id="anth-host"></div>
   </main>
 
   <footer>
-    <div class="container footer-inner">
-      <div>GRAIL (<code>grail-sampler</code>) &middot; MIT License &middot; David Torcivia</div>
-      <div class="footer-links">
+    <div class="wrap foot-inner">
+      <div class="foot-note">
+        Site prose sampled with GRAIL. All ten transcripts are verbatim outputs from unmodified public checkpoints.
+        MIT License &middot; David Torcivia.
+      </div>
+      <div class="foot-links">
         <a href="index.html">Overview</a>
-        <a href="docs.html">Documentation</a>
+        <a href="docs.html">Docs</a>
         <a href="https://pypi.org/project/grail-sampler/">PyPI</a>
         <a href="https://github.com/davidtorcivia/grail-sampler">GitHub</a>
       </div>
@@ -86,147 +83,164 @@
   <script src="samples.js"></script>
   <script>
     (function () {
-      var allSamples = window.GRAIL_SAMPLES || [];
-      var curDomain = "all";
-      var curModel = "all";
-      var readerMode = false;
+      var samples = window.GRAIL_SAMPLES || [];
+      var domain = "all";
+      var model = "all";
+      var viewMode = "split";
+      var spotlightTells = false;
+      var flipState = {};
 
-      var jumpHost = document.getElementById("jump-list");
-      var host = document.getElementById("anthology-host");
+      var tocHost = document.getElementById("anth-toc");
+      var listHost = document.getElementById("anth-host");
+      var btnSplit = document.getElementById("mode-split");
+      var btnFlip = document.getElementById("mode-flip");
+      var btnTells = document.getElementById("mode-tells");
 
       function render() {
-        var filtered = allSamples.filter(function (s) {
-          var okD = curDomain === "all" || s.domainTag === curDomain;
-          var okM = curModel === "all" || s.modelTag === curModel;
+        var visible = samples.filter(function (s) {
+          var okD = domain === "all" || s.domainTag === domain;
+          var okM = model === "all" || s.modelTag === model;
           return okD && okM;
         });
 
-        jumpHost.textContent = "";
-        host.textContent = "";
+        tocHost.textContent = "";
+        visible.forEach(function (s, idx) {
+          var a = document.createElement("a");
+          a.className = "anth-link";
+          a.href = "#" + s.id;
+          var t = document.createElement("span");
+          t.className = "anth-title";
+          t.textContent = (idx < 9 ? "0" : "") + (idx + 1) + ". " + s.title;
+          var m = document.createElement("span");
+          m.className = "anth-model";
+          m.textContent = s.model.replace(" (Chat Mode)", "");
+          a.appendChild(t);
+          a.appendChild(m);
+          tocHost.appendChild(a);
+        });
 
-        if (!filtered.length) {
+        listHost.textContent = "";
+        if (!visible.length) {
           var empty = document.createElement("p");
-          empty.textContent = "No samples match that domain and model filter.";
-          host.appendChild(empty);
+          empty.className = "hero-prose";
+          empty.textContent = "No specimens match that domain and model combination.";
+          listHost.appendChild(empty);
           return;
         }
 
-        filtered.forEach(function (s, idx) {
-          var a = document.createElement("a");
-          a.className = "jump-item";
-          a.href = "#" + s.id;
-          var jt = document.createElement("div");
-          jt.className = "j-top";
-          jt.textContent = (idx + 1) + ". " + s.domain;
-          var jti = document.createElement("div");
-          jti.className = "j-title";
-          jti.textContent = s.title;
-          var jm = document.createElement("div");
-          jm.className = "j-meta";
-          jm.textContent = s.model + " · " + s.mode;
-          a.appendChild(jt);
-          a.appendChild(jti);
-          a.appendChild(jm);
-          jumpHost.appendChild(a);
+        visible.forEach(function (s, idx) {
+          var showing = flipState[s.id] || "grail";
 
-          var card = document.createElement("article");
-          card.className = "sample-card";
-          card.id = s.id;
+          var entry = document.createElement("article");
+          entry.className = "anth-entry specimen-stage";
+          entry.id = s.id;
 
-          var head = document.createElement("div");
-          head.className = "sample-head";
-          var tb = document.createElement("div");
-          tb.className = "sample-title-block";
-          var kicker = document.createElement("div");
-          kicker.className = "sample-kicker";
-          kicker.textContent = s.domain + " · " + s.model;
+          var meta = document.createElement("div");
+          meta.className = "specimen-meta";
           var h3 = document.createElement("h3");
-          h3.textContent = s.title;
-          tb.appendChild(kicker);
-          tb.appendChild(h3);
-          var perma = document.createElement("a");
-          perma.className = "sample-model";
-          perma.href = "#" + s.id;
-          perma.textContent = "#" + s.id;
-          head.appendChild(tb);
-          head.appendChild(perma);
-          card.appendChild(head);
+          h3.textContent = (idx < 9 ? "0" : "") + (idx + 1) + ". " + s.title;
+          var sub = document.createElement("div");
+          sub.className = "spec-sub";
+          sub.textContent = s.domain + "  ·  " + s.model;
+          meta.appendChild(h3);
+          meta.appendChild(sub);
+          entry.appendChild(meta);
 
-          var cols = document.createElement("div");
-          cols.className = "sample-columns" + (readerMode ? " reader-mode" : "");
+          var flipBar = document.createElement("div");
+          flipBar.className = "flip-bar" + (viewMode === "flip" ? " visible" : "");
+          var flipLabel = document.createElement("span");
+          flipLabel.textContent = showing === "grail"
+            ? "Showing: " + s.mode
+            : "Showing: " + s.baseNote;
+          var flipBtn = document.createElement("button");
+          flipBtn.type = "button";
+          flipBtn.className = "flip-trigger";
+          flipBtn.textContent = showing === "grail" ? "Flip to min_p" : "Flip to GRAIL";
+          flipBtn.addEventListener("click", function () {
+            flipState[s.id] = showing === "grail" ? "base" : "grail";
+            render();
+          });
+          flipBar.appendChild(flipLabel);
+          flipBar.appendChild(flipBtn);
+          entry.appendChild(flipBar);
 
-          var colBase = document.createElement("div");
-          colBase.className = "sample-col col-base";
-          var lb = document.createElement("div");
-          lb.className = "col-label is-base";
-          var sb = document.createElement("strong");
-          sb.textContent = s.baseNote;
-          lb.appendChild(sb);
-          var mb = document.createElement("div");
-          mb.className = "metrics-row";
-          renderMetricPills(mb, s.baseMetrics, true);
-          var pb = document.createElement("div");
-          pb.className = "prose";
-          renderProseParagraphs(pb, s.baseText);
-          colBase.appendChild(lb);
-          colBase.appendChild(mb);
-          colBase.appendChild(pb);
+          var spread = document.createElement("div");
+          spread.className = "spread" + (viewMode === "flip" ? " flip-mode" : "");
+          spread.setAttribute("data-showing", showing);
 
-          var colGrail = document.createElement("div");
-          colGrail.className = "sample-col col-grail";
-          var lg = document.createElement("div");
-          lg.className = "col-label is-grail";
-          var sg = document.createElement("strong");
-          sg.textContent = s.mode;
-          lg.appendChild(sg);
-          var mg = document.createElement("div");
-          mg.className = "metrics-row";
-          renderMetricPills(mg, s.grailMetrics, false);
-          var pg = document.createElement("div");
-          pg.className = "prose";
-          renderProseParagraphs(pg, s.grailText);
-          colGrail.appendChild(lg);
-          colGrail.appendChild(mg);
-          colGrail.appendChild(pg);
+          function buildCol(isGrail) {
+            var col = document.createElement("div");
+            col.className = "spread-col " + (isGrail ? "col-grail" : "col-base");
 
-          cols.appendChild(colBase);
-          cols.appendChild(colGrail);
-          card.appendChild(cols);
-          host.appendChild(card);
+            var top = document.createElement("div");
+            var ch = document.createElement("div");
+            ch.className = "col-head";
+            var st = document.createElement("strong");
+            st.textContent = isGrail ? s.mode : s.baseNote;
+            var sideTag = document.createElement("span");
+            sideTag.textContent = isGrail ? "GRAIL" : "Baseline";
+            ch.appendChild(st);
+            ch.appendChild(sideTag);
+
+            var prose = document.createElement("div");
+            prose.className = "prose";
+            window.renderProse(prose, isGrail ? s.grailText : s.baseText, spotlightTells);
+
+            top.appendChild(ch);
+            top.appendChild(prose);
+
+            var foot = document.createElement("div");
+            foot.className = "col-foot";
+            window.renderMetricsLine(foot, isGrail ? s.grailMetrics : s.baseMetrics);
+
+            col.appendChild(top);
+            col.appendChild(foot);
+            return col;
+          }
+
+          spread.appendChild(buildCol(false));
+          spread.appendChild(buildCol(true));
+          entry.appendChild(spread);
+          listHost.appendChild(entry);
         });
       }
 
-      document.querySelectorAll("#domain-filters .pill").forEach(function (btn) {
+      document.querySelectorAll("#domain-filters .f-btn").forEach(function (btn) {
         btn.addEventListener("click", function () {
-          curDomain = btn.getAttribute("data-domain");
-          document.querySelectorAll("#domain-filters .pill").forEach(function (b) {
-            b.classList.toggle("active", b === btn);
-          });
-          render();
-        });
-      });
-      document.querySelectorAll("#model-filters .pill").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          curModel = btn.getAttribute("data-model");
-          document.querySelectorAll("#model-filters .pill").forEach(function (b) {
+          domain = btn.getAttribute("data-domain");
+          document.querySelectorAll("#domain-filters .f-btn").forEach(function (b) {
             b.classList.toggle("active", b === btn);
           });
           render();
         });
       });
 
-      var btnSide = document.getElementById("view-side");
-      var btnReader = document.getElementById("view-reader");
-      btnSide.addEventListener("click", function () {
-        readerMode = false;
-        btnSide.classList.add("active");
-        btnReader.classList.remove("active");
+      document.querySelectorAll("#model-filters .f-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          model = btn.getAttribute("data-model");
+          document.querySelectorAll("#model-filters .f-btn").forEach(function (b) {
+            b.classList.toggle("active", b === btn);
+          });
+          render();
+        });
+      });
+
+      btnSplit.addEventListener("click", function () {
+        viewMode = "split";
+        btnSplit.classList.add("active");
+        btnFlip.classList.remove("active");
         render();
       });
-      btnReader.addEventListener("click", function () {
-        readerMode = true;
-        btnReader.classList.add("active");
-        btnSide.classList.remove("active");
+      btnFlip.addEventListener("click", function () {
+        viewMode = "flip";
+        btnFlip.classList.add("active");
+        btnSplit.classList.remove("active");
+        render();
+      });
+      btnTells.addEventListener("click", function () {
+        spotlightTells = !spotlightTells;
+        btnTells.classList.toggle("active", spotlightTells);
+        btnTells.setAttribute("aria-pressed", spotlightTells ? "true" : "false");
         render();
       });
 
