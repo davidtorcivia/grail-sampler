@@ -199,10 +199,15 @@ aside.draft-note p {
 }
 figure.draft-fig {
   margin: 3.2em 0 3.6em;
-  padding: 1.8em 1.6em 1.8em;
+  padding: 2.2em 1.8em 1.6em;
+}
+figure.draft-fig .plate-frame {
+  background: transparent;
+  border: 0;
+  padding: 0;
 }
 figure.draft-fig figcaption {
-  margin-top: 5.2em;
+  margin-top: 4.8em;
   font-family: var(--mono);
   font-size: 0.74rem;
   line-height: 1.55;
@@ -210,7 +215,7 @@ figure.draft-fig figcaption {
 }
 @media (max-width: 680px) {
   hr.draft-cut { height: 3.6em; }
-  figure.draft-fig { margin: 2.6em 0 3em; padding: 1.2em 0.6em 1.2em; }
+  figure.draft-fig { margin: 2.6em 0 3em; padding: 1.6em 0.8em 1.2em; }
   figure.draft-fig figcaption { margin-top: 4.2em; }
   aside.draft-note { padding: 1.3em 1.1em 1em; }
 }
@@ -667,8 +672,8 @@ mark.tell {
   display: flex;
   flex-wrap: wrap;
   border: 1px solid var(--rule);
-  border-bottom: 0;
   background: var(--surface);
+  margin-top: 32px;
 }
 .plate-tab {
   background: none;

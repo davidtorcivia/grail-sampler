@@ -1,4 +1,4 @@
-import { rubricate } from "./kit/illum.js";
+import { rubricate } from "./kit/illum.js?v=2";
 
 const sheet = document.querySelector(".rubric-sheet");
 if (sheet) {

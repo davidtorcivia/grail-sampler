@@ -341,8 +341,11 @@ export function filler(x0, x1, yTop, yBase, kind = 'dim', seed = 1, rich = .5) {
 // one revision: the drawing released.
 const SECT = 'ABCDEFGHJKLMNPRTUVWY';
 // the revision block's rows: the approved one first, the others a page of its own seed may carry
-const REVS = [[['A', 'RELEASED', '1853', 'J. R.'], ['B', 'REDRAWN', '2026', 'ILLUM']], [['A', 'PRELIM RELEASE', '1851', 'J. R.'], ['B', 'RELEASED', '1853', 'J. R.']],
-  [['C', 'ADDED NOTES', '1853', 'E. C. G.'], ['D', 'REDRAWN', '2026', 'ILLUM']], [['A', 'ISSUED FOR USE', '1849', 'J. R.'], ['B', 'NOTES REVISED', '1880', 'J. R.']]];
+const REVS = [
+  [['0.14', 'GRAIL-SC RELEASE', '2026', 'D. T.'], ['0.9', '1-SYNC MLX ENGINE', '2026', 'D. T.']],
+  [['0.14', 'PLAUSIBILITY GATE', '2026', 'D. T.'], ['0.12', 'VERIFY DRAFT BATCH', '2026', 'D. T.']],
+  [['0.14', 'SPARSE TINY-DRAFT', '2026', 'D. T.'], ['0.8', 'ANCHOR REFRESH', '2026', 'D. T.']],
+];
 export function breakMark(cx, y, measure, rank, seed = 1, rich = .5, u = 9, n = 1) {
   const { thin, thick } = weights(u), marks = [], letters = [], fc = Math.max(7, u * 1.15);
   if (rank === 2) {
@@ -387,12 +390,13 @@ function lettered(text, x, base, cap, W, o = {}) {
 // within it, the margin between marked off into zones (numbers along the top and foot, counted from the right; letters up
 // the sides, counted from the foot), each zone's mark lettered in its middle; the title block in the lower right corner,
 // its cells captioned small and filled in the larger lettering.
-const TITLE = { title: 'THE NATURE OF GOTHIC', dwg: 'SV-II-VI', rev: 'A', drawn: 'J. RUSKIN', date: '1853', sheet: '1 OF 1' };
-// (the sheets a page of its own seed may be drawn on: the same book's other chapters, its other drawings)
-const TITLES = [TITLE, { title: 'THE LAMP OF TRUTH', dwg: 'SL-II-IV', rev: 'B', drawn: 'J. RUSKIN', date: '1849', sheet: '2 OF 7' },
-  { title: 'THE LAMP OF MEMORY', dwg: 'SL-VI-XX', rev: 'A', drawn: 'J. RUSKIN', date: '1849', sheet: '6 OF 7' },
-  { title: 'THE WALL VEIL', dwg: 'SV-I-V', rev: 'C', drawn: 'J. RUSKIN', date: '1851', sheet: '3 OF 30' },
-  { title: 'GOTHIC PALACES', dwg: 'SV-II-VII', rev: 'A', drawn: 'J. RUSKIN', date: '1853', sheet: '7 OF 8' }];
+const TITLE = { title: 'GRAIL LOGIT SAMPLER', dwg: 'GR-014-A', rev: '0.14', drawn: 'D. TORCIVIA', date: '2026', sheet: '1 OF 1' };
+const TITLES = [
+  TITLE,
+  { title: 'FISHER-RAO ANTI-ECHO', dwg: 'GR-014-B', rev: '0.14', drawn: 'D. TORCIVIA', date: '2026', sheet: '1 OF 4' },
+  { title: 'TAIL-SPLIT PIPELINE', dwg: 'GR-014-C', rev: '0.14', drawn: 'D. TORCIVIA', date: '2026', sheet: '2 OF 4' },
+  { title: 'SPARSE TINY-DRAFT SC', dwg: 'GR-014-D', rev: '0.14', drawn: 'D. TORCIVIA', date: '2026', sheet: '3 OF 4' },
+];
 // Where the page leaves the words too little room inside the border (lines: the quotation's line boxes), the border is
 // drawn round them a little clear and the sheet's margin stands outside the box, narrower where the page's edge (limit)
 // comes near (its zones then unlettered); the title block only where it stands clear of the words.
