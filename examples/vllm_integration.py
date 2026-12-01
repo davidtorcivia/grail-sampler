@@ -90,12 +90,15 @@ class VllmV1GrailLogitsProcessor:
     """
 
     def __init__(self, vllm_config: Any, device: torch.device, is_pin_memory: bool = False):
-        from transformers import AutoTokenizer
-
         model_name = getattr(getattr(vllm_config, "model_config", None), "tokenizer", None) or getattr(
             getattr(vllm_config, "model_config", None), "model", ""
         )
-        self.tok = AutoTokenizer.from_pretrained(model_name) if model_name else None
+        if model_name:
+            from transformers import AutoTokenizer
+
+            self.tok = AutoTokenizer.from_pretrained(model_name)
+        else:
+            self.tok = None
         self.device = device
         self.req_procs: dict[int, GrailLogitsProcessor] = {}
         self.req_outputs: dict[int, Sequence[int]] = {}
