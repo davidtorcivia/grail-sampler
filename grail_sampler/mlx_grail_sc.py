@@ -45,6 +45,7 @@ from .common import (
     WEB_ARTIFACT_RE,
     GrailSCConfig,
     auto_document_frame,
+    bimodal_mud_boost,
     stem_echo_score,
 )  # noqa: F401 — unified config shared with PyTorch backend
 from .mlx_grail import (  # noqa: F401
@@ -870,6 +871,19 @@ class GrailSCSampler:
                 eff_temp = max(0.84, eff_temp + 0.09 * cfg.surprisal_wave)
             elif not stream_flat_sc:
                 eff_temp = max(0.84, eff_temp - 0.04 * cfg.surprisal_wave)
+        if cfg.bimodal_spine_cool > 0.0:
+            s_b = min(1.5, float(cfg.bimodal_spine_cool))
+            mb = bimodal_mud_boost(sw)
+            if at_clause_pivot:
+                eff_temp_mx = mx.array(min(1.14, max(eff_temp, 1.00 + (0.06 + 0.03 * mb) * s_b)), dtype=mx.float32)
+            else:
+                safe_lp_k_b = mx.where(mx.isfinite(cand_raw_pos), lp_k, 0.0)
+                H_pos_b = -mx.sum(p_k * safe_lp_k_b)
+                t_lo = max(0.64, eff_temp - (0.24 + 0.04 * mb) * s_b)
+                t_mid = max(0.72, eff_temp - (0.14 + 0.02 * mb) * s_b)
+                eff_temp_mx = mx.where(H_pos_b < 2.4, t_lo, mx.where(H_pos_b < 3.4, t_mid, eff_temp)).astype(mx.float32)
+        else:
+            eff_temp_mx = mx.array(eff_temp, dtype=mx.float32)
 
         if cfg.min_tokens_before_eos > 0 and state.get("total_steps", 0) < cfg.min_tokens_before_eos:
             z_mod = mx.where(self.eos_mask, -mx.inf, z_mod)
@@ -1074,7 +1088,7 @@ class GrailSCSampler:
             cand_orig,
             cand_sub_vals,
             is_subword,
-            mx.array(1.0 / eff_temp, dtype=mx.float32),
+            1.0 / eff_temp_mx,
             mx.array(float(cfg.tail_floor_nats), dtype=mx.float32),
         )
         return z_out, is_subword

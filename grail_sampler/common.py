@@ -6,6 +6,7 @@ neither backend requires the other to be installed.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -435,6 +436,7 @@ class GrailConfig:
     anti_antithesis: float = 0.0        # Stateful clause-pivot guard against 'not X; it is Y' / 'not X, but Y' clichés
     anti_syntax_echo: float = 0.0       # Sentence-opener grammatical class anti-echo over a 5-sentence window
     surprisal_wave: float = 0.0         # Clause-phase surprisal wave modulation (+explore at pivots, cool mid-clause)
+    bimodal_spine_cool: float = 0.0     # Entropy- & clause-gated bimodal spine cooler (cool low-H mid-clause glue, keep pivots warm; anti-mud)
     tail_floor_nats: float = 0.0        # Human tail floor (e.g. 9.5 nats -> p >= 7.5e-5 * p_max); prunes BPE gibberish, keeps 5-9n tail unclipped
     use_cliff_flip: bool = True
     use_phave_xtc: bool = True
@@ -518,6 +520,62 @@ class GrailConfig:
             max_fork_surp=3.10,
         )
 
+    @classmethod
+    def bimodal(cls) -> GrailConfig:
+        """Bimodal surprisal-shape preset: crisp low-p50 grammatical spine + unclipped clause-pivot bursts."""
+        return cls(
+            kl_budget=0.16,
+            use_cliff_flip=False,
+            use_phave_xtc=False,
+            use_cliff_xtc=False,
+            clause_phase_split=True,
+            flat_temp_boost=0.0,
+            hot_temp_cool=0.12,
+            bimodal_spine_cool=1.0,
+            anti_antithesis=1.0,
+            anti_syntax_echo=0.5,
+            tail_floor_nats=9.5,
+            colon_semi_cooldown_steps=28,
+            max_fork_surp=3.00,
+        )
+
+
+def bimodal_mud_boost(surp_win: list[float]) -> float:
+    """Return 1.0 when rolling surprisal shows unimodal mud (p50 > 1.85 or cv < 0.94), else 0.0."""
+    n = len(surp_win)
+    if n < 16:
+        return 0.0
+    mu = sum(surp_win) / n
+    var = sum((x - mu) ** 2 for x in surp_win) / n
+    cv = math.sqrt(var) / max(mu, 1e-6)
+    p50 = sorted(surp_win)[n // 2]
+    return 1.0 if (p50 > 1.85 or cv < 0.94) else 0.0
+
+
+def bimodal_spine_temp(
+    eff_temp: float,
+    strength: float,
+    pred_entropy: float,
+    at_clause_pivot: bool,
+    surp_win: list[float],
+) -> float:
+    """Entropy- and clause-gated bimodal temperature schedule (anti-mud).
+
+    Cools low-entropy mid-clause grammatical glue so median surprisal (`p50`) stays crisp while
+    keeping clause pivots and high-entropy content branches warm and untruncated (`cv >= 0.95`).
+    """
+    if strength <= 0.0:
+        return eff_temp
+    s = min(1.5, float(strength))
+    mb = bimodal_mud_boost(surp_win)
+    if at_clause_pivot:
+        return min(1.14, max(eff_temp, 1.00 + (0.06 + 0.03 * mb) * s))
+    if pred_entropy < 2.4:
+        return max(0.64, eff_temp - (0.24 + 0.04 * mb) * s)
+    if pred_entropy < 3.4:
+        return max(0.72, eff_temp - (0.14 + 0.02 * mb) * s)
+    return eff_temp
+
 
 @dataclass
 class GrailSCConfig:
@@ -538,6 +596,7 @@ class GrailSCConfig:
     anti_antithesis: float = 0.0
     anti_syntax_echo: float = 0.0
     surprisal_wave: float = 0.0
+    bimodal_spine_cool: float = 0.0     # Entropy- & clause-gated bimodal spine cooler (cool low-H mid-clause glue, keep pivots warm; anti-mud)
     tail_floor_nats: float = 0.0        # Human tail floor (e.g. 9.5 nats); prunes >9.5n BPE glitches while keeping 5-9n tail unclipped
     probe_temp: float = 1.0             # Optional JSD probe temp (>1.0 keeps JSD sensitive on collapsed chat-mode junctions)
     neg_refresh_window: int = 0         # Paragraph-level negative-stream anchor refresh window (e.g. 96 tok prevents LLR dilution)
@@ -592,4 +651,23 @@ class GrailSCConfig:
             p_branches=3,
             p_tokens=24,
             max_p_forks=5,
+        )
+
+    @classmethod
+    def bimodal(cls) -> GrailSCConfig:
+        """Single-pass self-contrastive + bimodal spine-cooling preset (chat-vs-doc CFG + anti-mud)."""
+        return cls(
+            alpha=0.55,
+            jsd_tau=0.05,
+            kl_budget=0.30,
+            clause_phase_split=True,
+            flat_temp_boost=0.0,
+            hot_temp_cool=0.12,
+            bimodal_spine_cool=1.0,
+            anti_antithesis=1.0,
+            anti_syntax_echo=0.5,
+            tail_floor_nats=9.5,
+            colon_semi_cooldown_steps=28,
+            boost_min_p=0.015,
+            max_fork_surp=3.05,
         )

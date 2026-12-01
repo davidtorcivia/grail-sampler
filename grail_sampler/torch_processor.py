@@ -48,6 +48,7 @@ from .common import (
     GrailSCConfig,
     antithesis_count,
     auto_document_frame,
+    bimodal_spine_temp,
     decode_vocab_piece,
     extract_prompt_stems,
     self_echo_score,
@@ -812,6 +813,8 @@ class GrailLogitsProcessor:
                 eff_temp = max(0.84, eff_temp + 0.09 * cfg.surprisal_wave)
             elif not stream_flat:
                 eff_temp = max(0.84, eff_temp - 0.04 * cfg.surprisal_wave)
+        if cfg.bimodal_spine_cool > 0.0:
+            eff_temp = bimodal_spine_temp(eff_temp, cfg.bimodal_spine_cool, H, at_clause_pivot, st["surp_win"])
         allow_cf_xtc = (not cfg.adaptive_cliff_xtc) or stream_flat
         allow_xtc_here = allow_cf_xtc and ((not cfg.clause_phase_split) or at_clause_pivot)
 
@@ -1424,6 +1427,8 @@ class GrailSCLogitsProcessor:
                 eff_temp = max(0.84, eff_temp + 0.09 * cfg.surprisal_wave)
             elif not stream_flat_sc:
                 eff_temp = max(0.84, eff_temp - 0.04 * cfg.surprisal_wave)
+        if cfg.bimodal_spine_cool > 0.0:
+            eff_temp = bimodal_spine_temp(eff_temp, cfg.bimodal_spine_cool, H_pos, at_clause_pivot, st["surp_win"])
         phase_mult = (1.30 if at_clause_pivot else 0.82) if cfg.clause_phase_split else 1.0
         ex_cand = self.tbl.ex_mask[cand_ids]
 

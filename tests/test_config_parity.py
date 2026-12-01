@@ -74,6 +74,7 @@ class TestBackendParity(unittest.TestCase):
             "anti_antithesis",
             "anti_syntax_echo",
             "surprisal_wave",
+            "bimodal_spine_cool",
             "tail_floor_nats",
             "colon_semi_cooldown_steps",
             "use_cliff_flip",
@@ -101,6 +102,12 @@ class TestBackendParity(unittest.TestCase):
         self.assertFalse(c_min.use_cliff_xtc)
         self.assertFalse(c_min.use_cliff_flip)
         self.assertFalse(c_min.use_phave_xtc)
+        c_bim = GrailConfig.bimodal()
+        self.assertEqual(c_bim.bimodal_spine_cool, 1.0)
+        self.assertFalse(c_bim.use_cliff_xtc)
+        sc_bim = GrailSCConfig.bimodal()
+        self.assertEqual(sc_bim.bimodal_spine_cool, 1.0)
+        self.assertAlmostEqual(sc_bim.alpha, 0.55)
 
     def test_grail_sc_config_fields_and_presets(self) -> None:
         fields = {f.name: f.default for f in dataclasses.fields(GrailSCConfig)}
@@ -120,6 +127,7 @@ class TestBackendParity(unittest.TestCase):
             "anti_antithesis",
             "anti_syntax_echo",
             "surprisal_wave",
+            "bimodal_spine_cool",
             "tail_floor_nats",
             "probe_temp",
             "neg_refresh_window",

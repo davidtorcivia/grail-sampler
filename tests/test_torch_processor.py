@@ -970,6 +970,76 @@ def test_v014_asymmetric_plausibility_gate_and_generate_draft_sc() -> None:
     assert m_neg.n_calls < m_pos.n_calls  # Sparse draft actually skipped draft forward passes!
 
 
+def test_v015_bimodal_spine_cooling() -> None:
+    """Verify bimodal spine-cooling helper and live PyTorch GRAIL & GRAIL-SC logit modulation."""
+    from grail_sampler import bimodal_mud_boost, bimodal_spine_temp
+
+    # 1. Helper unit invariants: mud detection + entropy/clause gating
+    assert bimodal_mud_boost([2.5] * 10) == 0.0  # < 16 tokens -> 0.0
+    crisp_bimodal = [0.4] * 14 + [6.0] * 6       # p50=0.4, cv=1.23 > 0.94 -> healthy bimodal
+    unimodal_mud = [2.4, 2.6, 2.2, 2.8] * 5      # p50=2.5, low cv -> mud!
+    assert bimodal_mud_boost(crisp_bimodal) == 0.0
+    assert bimodal_mud_boost(unimodal_mud) == 1.0
+
+    assert bimodal_spine_temp(1.0, 0.0, 1.2, False, unimodal_mud) == 1.0
+    assert abs(bimodal_spine_temp(1.0, 1.0, 1.5, False, crisp_bimodal) - 0.76) < 1e-6
+    assert abs(bimodal_spine_temp(1.0, 1.0, 1.5, False, unimodal_mud) - 0.72) < 1e-6
+    assert abs(bimodal_spine_temp(1.0, 1.0, 2.8, False, crisp_bimodal) - 0.86) < 1e-6
+    assert abs(bimodal_spine_temp(1.0, 1.0, 4.1, False, crisp_bimodal) - 1.00) < 1e-6
+    assert abs(bimodal_spine_temp(1.0, 1.0, 1.5, True, crisp_bimodal) - 1.06) < 1e-6
+    assert abs(bimodal_spine_temp(1.0, 1.0, 1.5, True, unimodal_mud) - 1.09) < 1e-6
+
+    # 2. Live GrailLogitsProcessor: low-H mid-clause cools (widens margin), clause pivot warms (narrows margin)
+    tok = _DummyTokenizer()
+    V = len(tok.get_vocab())
+    torch.manual_seed(0)
+    lm_w = torch.randn(V, 16)
+    logits = torch.full((1, V), -6.0)
+    logits[0, 1] = 3.0   # " the" (word-start, peaked -> low entropy H < 2.4)
+    logits[0, 2] = 1.8   # " layer"
+    logits[0, 3] = 0.6   # " model"
+    ids = torch.tensor([[1, 2, 3]], dtype=torch.long)
+
+    cfg_off = GrailConfig(use_cliff_xtc=False, use_stem_anti_echo=False, use_thermostat=False, bimodal_spine_cool=0.0)
+    cfg_on = GrailConfig(use_cliff_xtc=False, use_stem_anti_echo=False, use_thermostat=False, bimodal_spine_cool=1.0)
+
+    # Mid-clause (sent_tok_pos=10, clause_tok_pos=6) -> cooling sharpens margin (out[1] - out[2])
+    p_off = GrailLogitsProcessor(tok, lm_w, cfg=cfg_off)
+    p_on = GrailLogitsProcessor(tok, lm_w, cfg=cfg_on)
+    for p in (p_off, p_on):
+        p.state["sent_tok_pos"] = 10
+        p.state["clause_tok_pos"] = 6
+    out_off = p_off(ids, logits.clone())[0]
+    out_on = p_on(ids, logits.clone())[0]
+    assert (out_on[1] - out_on[2]).item() > (out_off[1] - out_off[2]).item() + 0.25
+
+    # Clause pivot (sent_tok_pos=1) -> warming narrows margin
+    p_off2 = GrailLogitsProcessor(tok, lm_w, cfg=cfg_off)
+    p_on2 = GrailLogitsProcessor(tok, lm_w, cfg=cfg_on)
+    for p in (p_off2, p_on2):
+        p.state["sent_tok_pos"] = 1
+        p.state["clause_tok_pos"] = 1
+    out_off2 = p_off2(ids, logits.clone())[0]
+    out_on2 = p_on2(ids, logits.clone())[0]
+    assert (out_on2[1] - out_on2[2]).item() < (out_off2[1] - out_off2[2]).item() - 0.04
+
+    # 3. Live GrailSCLogitsProcessor with bimodal_spine_cool
+    sc_off = GrailSCLogitsProcessor(
+        tok, lm_w,
+        cfg=GrailSCConfig(alpha=0.0, use_nullspace_repel=False, bimodal_spine_cool=0.0),
+    )
+    sc_on = GrailSCLogitsProcessor(
+        tok, lm_w,
+        cfg=GrailSCConfig(alpha=0.0, use_nullspace_repel=False, bimodal_spine_cool=1.0),
+    )
+    for p in (sc_off, sc_on):
+        p.state["sent_tok_pos"] = 10
+        p.state["clause_tok_pos"] = 6
+    z_sc_off, _ = sc_off.step_logits(logits[0].clone(), logits[0].clone())
+    z_sc_on, _ = sc_on.step_logits(logits[0].clone(), logits[0].clone())
+    assert (z_sc_on[1] - z_sc_on[2]).item() > (z_sc_off[1] - z_sc_off[2]).item() + 0.25
+
+
 class TestGrailTorchProcessor(unittest.TestCase):
     def test_riemann_kl_trust_region(self) -> None:
         test_riemann_kl_trust_region()
@@ -1024,6 +1094,9 @@ class TestGrailTorchProcessor(unittest.TestCase):
 
     def test_v014_asymmetric_plausibility_gate_and_generate_draft_sc(self) -> None:
         test_v014_asymmetric_plausibility_gate_and_generate_draft_sc()
+
+    def test_v015_bimodal_spine_cooling(self) -> None:
+        test_v015_bimodal_spine_cooling()
 
 
 if __name__ == "__main__":
