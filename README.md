@@ -1,5 +1,9 @@
 # GRAIL (`grail-sampler`)
 
+[![CI](https://github.com/davidtorcivia/grail-sampler/actions/workflows/ci.yml/badge.svg)](https://github.com/davidtorcivia/grail-sampler/actions/workflows/ci.yml)
+[![Demo](https://img.shields.io/badge/Live%20Samples-GitHub%20Pages-1d5b4c)](https://davidtorcivia.github.io/grail-sampler/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A drop-in logit sampler for PyTorch/HuggingFace, Apple Silicon MLX, oMLX, vLLM, llama.cpp, and SGLang.
 
 ## Why Use It
@@ -26,7 +30,7 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 - [Technical Paper](paper/grail_paper.md): Fisher-Rao trust-region math, ablations, layer probes, and full tables.
 - [Essay 1: The Eight Laws of Machine Tells](posts/the_laws_of_machine_tells.md): Mechanistic analysis of tail truncation, self-echo, and chat-role collapse.
 - [Essay 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md): Design notes and trade-offs.
-- [Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md) & [Interactive HTML Showcase](docs/index.html): Full multi-paragraph transcripts comparing `min_p` against GRAIL modes.
+- [Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md) & [Live Interactive Showcase](https://davidtorcivia.github.io/grail-sampler/): Full multi-paragraph transcripts comparing `min_p` against GRAIL modes.
 - [Inference Engine Integrations](examples/README.md): Adapters for HuggingFace (`generate_sc` / `generate_draft_sc`), MLX, oMLX, vLLM (V0 & V1), native C++17 [llama.cpp](examples/llamacpp_grail_sampler.hpp), and SGLang.
 
 ---
@@ -82,10 +86,12 @@ See [`samples/side_by_side_comparisons.md`](samples/side_by_side_comparisons.md)
 `grail_sampler` keeps its core zero-dependency and imports PyTorch or MLX lazily:
 
 ```bash
-# PyTorch / HuggingFace / vLLM / llama-cpp-python / SGLang
-pip install -e ".[torch]"
+# Install directly from GitHub (or editable local checkout)
+pip install "grail-sampler[torch] @ git+https://github.com/davidtorcivia/grail-sampler.git"
+pip install "grail-sampler[mlx] @ git+https://github.com/davidtorcivia/grail-sampler.git"
 
-# Apple Silicon MLX / oMLX
+# Local editable install
+pip install -e ".[torch]"
 pip install -e ".[mlx]"
 ```
 

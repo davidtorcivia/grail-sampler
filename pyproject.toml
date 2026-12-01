@@ -31,6 +31,8 @@ all = ["torch>=2.1", "mlx>=0.18"]
 [project.urls]
 Homepage = "https://github.com/davidtorcivia/grail-sampler"
 Repository = "https://github.com/davidtorcivia/grail-sampler"
+Demo = "https://davidtorcivia.github.io/grail-sampler/"
+Issues = "https://github.com/davidtorcivia/grail-sampler/issues"
 
 [project.scripts]
 grail-demo = "grail_sampler.cli:main"
