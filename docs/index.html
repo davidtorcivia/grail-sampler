@@ -26,7 +26,8 @@
     </div>
   </header>
 
-  <main>
+  <main class="rubric-sheet" data-style="draft">
+    <div class="rubric-inner">
     <section class="hero">
       <div class="wrap">
         <div class="hero-grid">
@@ -80,6 +81,8 @@
       </div>
     </section>
 
+    <div class="wrap"><hr class="draft-cut" /></div>
+
     <section class="band" id="specimens">
       <div class="wrap">
         <div class="band-head">
@@ -108,6 +111,8 @@
         </div>
       </div>
     </section>
+
+    <div class="wrap"><hr class="draft-cut" /></div>
 
     <section class="band" id="mechanism">
       <div class="wrap">
@@ -177,7 +182,7 @@
           </div>
         </div>
 
-        <div class="plate-box">
+        <figure class="draft-fig">
           <div class="plate-controls" role="tablist" aria-label="Diagnostic figures">
             <button class="plate-tab active" type="button" data-plate="0">01 Pipeline</button>
             <button class="plate-tab" type="button" data-plate="1">02 Layer Tail Collapse</button>
@@ -188,13 +193,15 @@
           <div class="plate-frame">
             <img id="plate-img" src="assets/tail_split_architecture.svg" alt="GRAIL and GRAIL-SC logit pipeline architecture" />
           </div>
-          <p class="plate-caption" id="plate-cap">
+          <figcaption id="plate-cap">
             FIG 01 // Single-stream GRAIL and dual-stream GRAIL-SC pipeline: strict intra-word clamping separates spelling
             integrity from Fisher-Rao bounded word-boundary selection.
-          </p>
-        </div>
+          </figcaption>
+        </figure>
       </div>
     </section>
+
+    <div class="wrap"><hr class="draft-cut" /></div>
 
     <section class="band" id="fine-tuned">
       <div class="wrap">
@@ -223,7 +230,9 @@
       </div>
     </section>
 
-    <section class="band-console" id="benchmarks">
+    <div class="wrap"><hr class="draft-cut" /></div>
+
+    <section class="band" id="benchmarks">
       <div class="wrap">
         <div class="band-head">
           <h2>Empirical Benchmarks</h2>
@@ -684,7 +693,7 @@
           </div>
         </div>
 
-        <div class="limits-block">
+        <aside class="draft-note">
           <h3>SUPPORT-COLLAPSE BOUNDARY</h3>
           <p>
             Sampling in logit space lets you reweight probability mass that already exists within the model's output
@@ -694,9 +703,11 @@
             chat-turn checkpoints GRAIL improves readability, reduces repetition, and wins blind preference tests,
             while leaving weight-level behavior bounded by what the base model learned.
           </p>
-        </div>
+        </aside>
       </div>
     </section>
+
+    <div class="wrap"><hr class="draft-cut" /></div>
 
     <section class="band" id="integrations">
       <div class="wrap">
@@ -743,12 +754,15 @@
         </div>
       </div>
     </section>
+
+    <div class="wrap"><hr class="draft-cut" data-rank="2" /></div>
+    </div>
   </main>
 
   <footer>
     <div class="wrap foot-inner">
       <div class="foot-note">
-        GRAIL (grail-sampler v0.14.0) // Site prose sampled with GRAIL // MIT License // David Torcivia
+        GRAIL (grail-sampler v0.14.0) // Site prose sampled with GRAIL // Draft rubrication via illum // MIT License // David Torcivia
       </div>
       <div class="foot-links">
         <a href="samples.html">10 Samples</a>
@@ -760,6 +774,7 @@
   </footer>
 
   <script src="samples.js"></script>
+  <script type="module" src="rubric.js"></script>
   <script>
     (function () {
       var INSTALL_SNIPPETS = {
@@ -898,6 +913,7 @@
         spread.appendChild(buildCol(false));
         spread.appendChild(buildCol(true));
         stageHost.appendChild(spread);
+        if (window.redrawRubric) window.redrawRubric();
       }
 
       btnSplit.addEventListener("click", function () {
@@ -976,6 +992,7 @@
           plateImg.src = p.src;
           plateImg.alt = p.alt;
           plateCap.textContent = p.cap;
+          if (window.redrawRubric) window.redrawRubric();
         });
       });
 
@@ -989,6 +1006,7 @@
           document.querySelectorAll(".bench-panel").forEach(function (panel) {
             panel.classList.toggle("active", panel.id === "panel-" + target);
           });
+          if (window.redrawRubric) window.redrawRubric();
         });
       });
 
@@ -1122,6 +1140,7 @@
         if (cur.paired) spread.appendChild(buildCol(false));
         spread.appendChild(buildCol(true));
         aStage.appendChild(spread);
+        if (window.redrawRubric) window.redrawRubric();
       }
 
       aBtnSplit.addEventListener("click", function () {

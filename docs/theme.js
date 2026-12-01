@@ -11,6 +11,7 @@
     localStorage.setItem("grail-theme", nxt);
     var btn = document.getElementById("theme-toggle");
     if (btn) btn.textContent = nxt === "dark" ? "Light" : "Dark";
+    window.dispatchEvent(new CustomEvent("grail:theme", { detail: nxt }));
   };
 
   document.addEventListener("DOMContentLoaded", function () {

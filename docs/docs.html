@@ -26,7 +26,8 @@
     </div>
   </header>
 
-  <main class="wrap">
+  <main class="rubric-sheet" data-style="draft">
+    <div class="rubric-inner wrap">
     <div class="docs-grid">
       <aside class="docs-toc" aria-label="Documentation sections">
         <ul>
@@ -60,11 +61,17 @@ pip install "grail-sampler[mlx]"
 # Both backends
 pip install "grail-sampler[all]"</code></pre>
           </div>
-          <p>
-            <strong>Downstream rule:</strong> Always disable downstream truncation so the inference engine does not
-            re-clip GRAIL's word-boundary tail after logit shaping.
-          </p>
+          <aside class="draft-note">
+            <h3>DOWNSTREAM TRUNCATION</h3>
+            <p>
+              Always disable downstream truncation (<code>temperature=1.0, top_p=1.0, top_k=0, min_p=0.0,
+              repeat_penalty=1.0</code>) so the inference engine does not re-clip GRAIL's word-boundary tail after
+              logit shaping.
+            </p>
+          </aside>
         </section>
+
+        <hr class="draft-cut" />
 
         <section id="cli">
           <h2>Zero-Friction CLI (<code>grail-demo</code>)</h2>
@@ -97,6 +104,8 @@ grail-demo \
   --compare-minp</code></pre>
           </div>
         </section>
+
+        <hr class="draft-cut" />
 
         <section id="pytorch">
           <h2>PyTorch &amp; HuggingFace</h2>
@@ -175,6 +184,8 @@ print(res["tok_s"], res["draft_skip_pct"], res["text"])</code></pre>
           </div>
         </section>
 
+        <hr class="draft-cut" />
+
         <section id="mlx">
           <h2>Apple Silicon MLX</h2>
           <p>
@@ -221,6 +232,8 @@ print(res["tok_s"], res["text"])</code></pre>
           </div>
         </section>
 
+        <hr class="draft-cut" />
+
         <section id="multiturn-spec">
           <h2>Multi-Turn Chat &amp; Speculative / MTP Verification</h2>
 
@@ -253,6 +266,8 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
 )</code></pre>
           </div>
         </section>
+
+        <hr class="draft-cut" />
 
         <section id="presets">
           <h2>Presets &amp; Key Parameters</h2>
@@ -291,6 +306,8 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
           </div>
         </section>
 
+        <hr class="draft-cut" />
+
         <section id="engines-ref">
           <h2>Inference Engine Adapters</h2>
           <p>All engine adapters are tested in <code>tests/test_examples.py</code>.</p>
@@ -304,6 +321,8 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
           </ul>
         </section>
 
+        <hr class="draft-cut" />
+
         <section id="hygiene">
           <h2>Model-Family Guide &amp; Known Limits</h2>
           <ol>
@@ -315,12 +334,15 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
         </section>
       </div>
     </div>
+
+    <hr class="draft-cut" data-rank="2" />
+    </div>
   </main>
 
   <footer>
     <div class="wrap foot-inner">
       <div class="foot-note">
-        GRAIL (grail-sampler v0.14.0) // MIT License // David Torcivia
+        GRAIL (grail-sampler v0.14.0) // Draft rubrication via illum // MIT License // David Torcivia
       </div>
       <div class="foot-links">
         <a href="index.html">Overview</a>
@@ -330,5 +352,6 @@ accepted_ids, bonus_token, n_accepted = sampler.verify_draft_batch(
       </div>
     </div>
   </footer>
+  <script type="module" src="rubric.js"></script>
 </body>
 </html>

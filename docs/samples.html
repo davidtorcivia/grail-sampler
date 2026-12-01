@@ -26,7 +26,8 @@
     </div>
   </header>
 
-  <main class="wrap" style="padding-top: 40px; padding-bottom: 56px;">
+  <main class="rubric-sheet" data-style="draft">
+    <div class="rubric-inner wrap" style="padding-top: 36px; padding-bottom: 24px;">
     <div class="band-head" style="margin-bottom: 22px;">
       <h2>10 Unedited Transcripts</h2>
       <p>
@@ -63,7 +64,9 @@
 
     <div id="anth-host"></div>
 
-    <section id="artaud" style="margin-top: 64px; padding-top: 44px; border-top: 1px solid var(--rule-strong);">
+    <hr class="draft-cut" />
+
+    <section id="artaud" style="padding-top: 12px;">
       <div class="band-head" style="margin-bottom: 24px;">
         <h2>Fine-Tuned Model Showcase: Artaud + GRAIL</h2>
         <p>
@@ -75,12 +78,15 @@
       </div>
       <div id="artaud-host"></div>
     </section>
+
+    <hr class="draft-cut" data-rank="2" />
+    </div>
   </main>
 
   <footer>
     <div class="wrap foot-inner">
       <div class="foot-note">
-        GRAIL (grail-sampler v0.14.0) // Verbatim outputs from unmodified public checkpoints // MIT License
+        GRAIL (grail-sampler v0.14.0) // Verbatim outputs from unmodified public &amp; fine-tuned checkpoints // Draft rubrication via illum
       </div>
       <div class="foot-links">
         <a href="index.html">Overview</a>
@@ -92,6 +98,7 @@
   </footer>
 
   <script src="samples.js"></script>
+  <script type="module" src="rubric.js"></script>
   <script>
     (function () {
       var samples = window.GRAIL_SAMPLES || [];
@@ -223,6 +230,7 @@
           entry.appendChild(spread);
           listHost.appendChild(entry);
         });
+        if (window.redrawRubric) window.redrawRubric();
       }
 
       document.querySelectorAll("#domain-filters .f-btn").forEach(function (btn) {
@@ -367,6 +375,7 @@
           entry.appendChild(spread);
           artaudHost.appendChild(entry);
         });
+        if (window.redrawRubric) window.redrawRubric();
       }
 
       btnSplit.addEventListener("click", renderArtaudList);

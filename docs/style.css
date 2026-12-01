@@ -1,55 +1,57 @@
-/* GRAIL — Swiss Technical Instrument & Specimen Viewer
+/* GRAIL — Borderless Technical Drafting Sheet (illum Draft Rubrication)
  * Upright grotesque (IBM Plex Sans), technical mono (IBM Plex Mono),
  * book serif (Source Serif 4) reserved strictly for specimen prose.
  */
 
 :root {
-  --bg: #ffffff;
-  --surface: #f5f6f8;
-  --surface-2: #eceff3;
-  --ink: #0a0b0e;
-  --ink-mid: #383c45;
+  --bg: #fcfcfa;
+  --paper: rgb(252 252 250);
+  --surface: #f3f4f2;
+  --surface-2: #e9ebe8;
+  --ink: #16171b;
+  --ink-mid: #3a3e47;
   --ink-dim: #666c78;
-  --rule: #dfe3ea;
-  --rule-strong: #0a0b0e;
+  --rule: #dcdfe5;
+  --rule-strong: #16171b;
   --accent: #0047ff;
   --accent-soft: rgba(0, 71, 255, 0.08);
+  --rubric: rgb(150 52 36);
   --danger: #d92d20;
   --danger-soft: rgba(217, 45, 32, 0.11);
   --ok: #067647;
-  --console: #0b0d12;
-  --console-elev: #13161f;
-  --console-ink: #f3f5f8;
-  --console-dim: #9299a8;
-  --console-rule: #232836;
+  --code-bg: #111318;
+  --code-ink: #f1f4f8;
+  --code-dim: #9299a8;
+  --code-rule: #252a36;
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   --mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace;
   --prose: "Source Serif 4", "Charter", Georgia, serif;
 }
 
 [data-theme="dark"] {
-  --bg: #0a0c10;
-  --surface: #11141c;
-  --surface-2: #181c26;
-  --ink: #f3f5f8;
-  --ink-mid: #c2c8d4;
-  --ink-dim: #828a9b;
-  --rule: #222735;
-  --rule-strong: #f3f5f8;
+  --bg: #0d0f14;
+  --paper: rgb(13 15 20);
+  --surface: #141720;
+  --surface-2: #1b202c;
+  --ink: #e8edf4;
+  --ink-mid: #bcc4d2;
+  --ink-dim: #838c9e;
+  --rule: #242a38;
+  --rule-strong: #e8edf4;
   --accent: #4d82ff;
   --accent-soft: rgba(77, 130, 255, 0.14);
+  --rubric: rgb(232 112 84);
   --danger: #f97066;
   --danger-soft: rgba(249, 112, 102, 0.16);
   --ok: #47cd89;
-  --console: #0e1118;
-  --console-elev: #151923;
-  --console-ink: #f3f5f8;
-  --console-dim: #8e96a8;
-  --console-rule: #242a3a;
+  --code-bg: #12151e;
+  --code-ink: #edf1f7;
+  --code-dim: #8e96a8;
+  --code-rule: #252b3b;
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; background: var(--bg); }
 
 body {
   margin: 0;
@@ -57,7 +59,7 @@ body {
   color: var(--ink);
   font-family: var(--sans);
   font-size: 15px;
-  line-height: 1.55;
+  line-height: 1.56;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -67,21 +69,21 @@ a {
   text-decoration: none;
 }
 
-/* ── Top Instrument Bar ────────────────────────────────────────── */
+/* ── Borderless Top Navigation ─────────────────────────────────── */
 .mast {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--rule);
+  border: 0;
 }
 .mast-inner {
-  max-width: 1280px;
+  max-width: 1240px;
   margin: 0 auto;
-  padding: 0 24px;
-  height: 50px;
+  padding: 0 56px;
+  height: 54px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -93,7 +95,7 @@ a {
   gap: 10px;
   font-family: var(--mono);
   font-weight: 600;
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   letter-spacing: 0.04em;
 }
 .wordmark .ver {
@@ -121,38 +123,103 @@ a {
   border-bottom-color: var(--accent);
 }
 .theme-toggle {
-  background: var(--surface);
-  border: 1px solid var(--rule);
-  color: var(--ink-mid);
+  background: none;
+  border: 0;
+  color: var(--ink-dim);
   font-family: var(--mono);
-  font-size: 0.72rem;
-  padding: 4px 9px;
+  font-size: 0.74rem;
+  padding: 4px 6px;
   cursor: pointer;
 }
 .theme-toggle:hover {
-  border-color: var(--ink);
   color: var(--ink);
 }
-@media (max-width: 680px) {
-  .mast-inner { padding: 0 16px; }
+@media (max-width: 780px) {
+  .mast-inner { padding: 0 20px; }
   .nav { gap: 12px; font-size: 0.8rem; }
   .wordmark .ver { display: none; }
 }
 
-/* ── Container ─────────────────────────────────────────────────── */
-.wrap {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 0 24px;
+/* ── Rubricated Drafting Sheet Host ────────────────────────────── */
+.rubric-sheet {
+  position: relative;
+  overflow-x: clip;
 }
-@media (max-width: 680px) {
-  .wrap { padding: 0 16px; }
+.rubric-sheet > canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.rubric-inner {
+  position: relative;
+  z-index: 1;
 }
 
-/* ── Compact Engineering Masthead (Hero) ───────────────────────── */
+.wrap {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 56px;
+}
+@media (max-width: 780px) {
+  .wrap { padding: 0 20px; }
+}
+
+/* illum Draft Marks & Frames */
+hr.draft-cut {
+  border: 0;
+  height: 4.4em;
+  margin: 0.8em 0;
+  background: transparent;
+}
+hr.draft-cut[data-rank="2"] {
+  height: 7.8em;
+  margin: 1.8em 0 0;
+}
+aside.draft-note {
+  margin: 2.4em 0 0.8em;
+  padding: 1.5em 1.8em 1.2em;
+  border: 0;
+  background: transparent;
+}
+aside.draft-note h3 {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 0.82rem;
+  letter-spacing: 0.03em;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+aside.draft-note p {
+  font-size: 0.92rem;
+  line-height: 1.62;
+  color: var(--ink-mid);
+  margin: 0;
+  max-width: 76ch;
+}
+figure.draft-fig {
+  margin: 2.8em 0 1.2em;
+  padding: 1.6em 1.6em 0.6em;
+}
+figure.draft-fig figcaption {
+  margin-top: 4.2em;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  line-height: 1.55;
+  color: var(--ink-mid);
+}
+@media (max-width: 680px) {
+  hr.draft-cut { height: 3.6em; }
+  figure.draft-fig { padding: 1em 0.6em 0.4em; }
+  figure.draft-fig figcaption { margin-top: 3.2em; }
+  aside.draft-note { padding: 1.3em 1.1em 1em; }
+}
+
+/* ── Borderless Engineering Masthead (Hero) ────────────────────── */
 .hero {
-  padding: 44px 0 36px;
-  border-bottom: 1px solid var(--rule-strong);
+  padding: 40px 0 18px;
+  border: 0;
 }
 .hero-grid {
   display: grid;
@@ -182,7 +249,7 @@ a {
 .hero-actions {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   margin-top: 22px;
   flex-wrap: wrap;
 }
@@ -214,7 +281,7 @@ a {
   border-color: var(--ink);
 }
 
-/* Command Console in Hero */
+/* Command Panel in Hero */
 .cmd-panel {
   border: 1px solid var(--rule);
   background: var(--surface);
@@ -249,8 +316,8 @@ a {
   border-bottom-color: var(--accent);
 }
 .cmd-bar {
-  background: var(--console);
-  color: var(--console-ink);
+  background: var(--code-bg);
+  color: var(--code-ink);
   padding: 14px 16px;
   position: relative;
 }
@@ -266,17 +333,17 @@ a {
   position: absolute;
   top: 10px;
   right: 10px;
-  background: var(--console-elev);
-  color: var(--console-dim);
-  border: 1px solid var(--console-rule);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--code-dim);
+  border: 1px solid var(--code-rule);
   font-family: var(--mono);
   font-size: 0.69rem;
   padding: 3px 8px;
   cursor: pointer;
 }
 .copy-btn:hover {
-  color: var(--console-ink);
-  border-color: var(--console-dim);
+  color: var(--code-ink);
+  border-color: var(--code-dim);
 }
 .telemetry-bar {
   display: grid;
@@ -306,10 +373,10 @@ a {
   margin-top: 2px;
 }
 
-/* ── Section Bands ─────────────────────────────────────────────── */
+/* ── Borderless Sections ───────────────────────────────────────── */
 .band {
-  padding: 52px 0;
-  border-bottom: 1px solid var(--rule);
+  padding: 12px 0 16px;
+  border: 0;
 }
 .band-head {
   display: flex;
@@ -329,7 +396,7 @@ a {
 }
 .band-head p {
   font-size: 0.94rem;
-  line-height: 1.55;
+  line-height: 1.56;
   color: var(--ink-mid);
   margin: 0;
   max-width: 64ch;
@@ -337,7 +404,7 @@ a {
 
 /* ── Specimen Comparator Instrument ────────────────────────────── */
 .instrument {
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule);
   background: var(--bg);
 }
 .inst-top {
@@ -431,16 +498,12 @@ a {
   gap: 8px 18px;
   align-items: center;
 }
-.delta-chip {
-  color: var(--ink-dim);
-}
+.delta-chip { color: var(--ink-dim); }
 .delta-chip strong {
   color: var(--ink);
   font-weight: 600;
 }
-.delta-chip strong.is-good {
-  color: var(--ok);
-}
+.delta-chip strong.is-good { color: var(--ok); }
 .delta-perm {
   color: var(--accent);
   font-weight: 500;
@@ -495,9 +558,7 @@ a {
   line-height: 1.74;
   color: var(--ink);
 }
-.col-base .prose {
-  color: var(--ink-mid);
-}
+.col-base .prose { color: var(--ink-mid); }
 .prose p { margin: 0 0 0.95em; }
 .prose p:last-child { margin-bottom: 0; }
 
@@ -513,7 +574,6 @@ a {
 }
 .col-grail .col-foot strong { color: var(--ink); font-weight: 600; }
 
-/* Flip Mode */
 .spread.flip-mode,
 .spread.single-pane {
   grid-template-columns: 1fr;
@@ -565,7 +625,7 @@ mark.tell {
 
 /* ── Spec Sheet (Mechanism) ────────────────────────────────────── */
 .spec-sheet {
-  border-top: 1px solid var(--rule-strong);
+  border-top: 1px solid var(--rule);
 }
 .spec-row {
   display: grid;
@@ -582,7 +642,7 @@ mark.tell {
 .spec-num {
   font-family: var(--mono);
   font-size: 0.76rem;
-  color: var(--accent);
+  color: var(--rubric);
   font-weight: 600;
 }
 .spec-name {
@@ -603,22 +663,19 @@ mark.tell {
   margin: 0;
 }
 
-/* Plotter Plate Viewer */
-.plate-box {
-  margin-top: 32px;
-  border: 1px solid var(--rule);
-}
+/* Plotter Plate Viewer inside Draft Figure */
 .plate-controls {
   display: flex;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--rule);
+  border: 1px solid var(--rule);
+  border-bottom: 0;
   background: var(--surface);
 }
 .plate-tab {
   background: none;
   border: none;
   border-right: 1px solid var(--rule);
-  padding: 10px 14px;
+  padding: 9px 14px;
   font-family: var(--mono);
   font-size: 0.73rem;
   color: var(--ink-dim);
@@ -633,43 +690,21 @@ mark.tell {
 }
 .plate-frame {
   background: #ffffff;
-  padding: 20px;
+  border: 1px solid var(--rule);
+  padding: 18px;
 }
 .plate-frame img {
   display: block;
   width: 100%;
   height: auto;
 }
-.plate-caption {
-  margin: 0;
-  padding: 12px 18px;
-  border-top: 1px solid var(--rule);
-  background: var(--surface);
-  font-family: var(--mono);
-  font-size: 0.74rem;
-  line-height: 1.55;
-  color: var(--ink-mid);
-}
 
-/* ── Darkroom Benchmark Console ────────────────────────────────── */
-.band-console {
-  background: var(--console);
-  color: var(--console-ink);
-  padding: 56px 0;
-  border-bottom: 1px solid var(--console-rule);
-}
-.band-console .band-head h2 { color: var(--console-ink); }
-.band-console .band-head p { color: var(--console-dim); }
-.band-console code {
-  background: rgba(243, 245, 248, 0.08);
-  color: var(--console-ink);
-}
-
+/* ── Unified Drafting-Sheet Benchmark Tables ───────────────────── */
 .bench-tabs {
   display: flex;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--console-rule);
-  margin-bottom: 20px;
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 18px;
 }
 .bench-tab {
   background: none;
@@ -678,13 +713,14 @@ mark.tell {
   margin-bottom: -1px;
   font-family: var(--mono);
   font-size: 0.76rem;
-  color: var(--console-dim);
+  color: var(--ink-dim);
   cursor: pointer;
   border-bottom: 2px solid transparent;
 }
-.bench-tab:hover { color: var(--console-ink); }
+.bench-tab:hover { color: var(--ink); }
 .bench-tab.active {
-  color: var(--console-ink);
+  color: var(--ink);
+  font-weight: 500;
   border-bottom-color: var(--accent);
 }
 .bench-panel { display: none; }
@@ -701,55 +737,28 @@ mark.tell {
 .data-table th, .data-table td {
   text-align: left;
   padding: 10px 10px;
-  border-bottom: 1px solid var(--console-rule);
+  border-bottom: 1px solid var(--rule);
   white-space: nowrap;
 }
 .data-table th {
   font-size: 0.7rem;
-  color: var(--console-dim);
+  color: var(--ink-dim);
   font-weight: 500;
-  border-bottom-color: rgba(243, 245, 248, 0.25);
+  border-bottom-color: var(--rule-strong);
 }
 .data-table th.num, .data-table td.num { text-align: right; }
 .data-table tr.win td {
-  background: rgba(77, 130, 255, 0.12);
-  color: #ffffff;
-  font-weight: 500;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
 }
 .data-table tr.win td:first-child {
   border-left: 2px solid var(--accent);
 }
 
-.limits-block {
-  margin-top: 32px;
-  padding-top: 22px;
-  border-top: 1px solid var(--console-rule);
-  display: grid;
-  grid-template-columns: minmax(0, 0.42fr) minmax(0, 1.58fr);
-  gap: 24px;
-  align-items: baseline;
-}
-@media (max-width: 780px) {
-  .limits-block { grid-template-columns: 1fr; gap: 8px; }
-}
-.limits-block h3 {
-  font-family: var(--mono);
-  font-weight: 600;
-  font-size: 0.84rem;
-  margin: 0;
-  color: var(--console-ink);
-}
-.limits-block p {
-  font-size: 0.9rem;
-  line-height: 1.62;
-  color: var(--console-dim);
-  margin: 0;
-  max-width: 74ch;
-}
-
 /* ── Runtime List ──────────────────────────────────────────────── */
 .engine-list {
-  border-top: 1px solid var(--rule-strong);
+  border-top: 1px solid var(--rule);
 }
 .engine-row {
   display: grid;
@@ -816,7 +825,7 @@ mark.tell {
 .anthology-index {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-top: 1px solid var(--rule-strong);
+  border-top: 1px solid var(--rule);
   border-left: 1px solid var(--rule);
   margin-bottom: 40px;
 }
@@ -832,9 +841,7 @@ mark.tell {
   border-right: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
 }
-.anth-link:hover {
-  background: var(--surface);
-}
+.anth-link:hover { background: var(--surface); }
 .anth-link:hover .anth-title { color: var(--accent); }
 .anth-title {
   font-weight: 500;
@@ -857,20 +864,19 @@ mark.tell {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   gap: 48px;
-  padding: 40px 0 80px;
+  padding: 36px 0 32px;
 }
 @media (max-width: 860px) {
   .docs-grid { grid-template-columns: 1fr; gap: 24px; }
 }
 .docs-toc {
   position: sticky;
-  top: 70px;
+  top: 72px;
   align-self: start;
-  border-top: 1px solid var(--rule-strong);
-  padding-top: 14px;
+  padding-top: 8px;
 }
 @media (max-width: 860px) {
-  .docs-toc { position: static; border-bottom: 1px solid var(--rule); padding-bottom: 14px; }
+  .docs-toc { position: static; padding-bottom: 12px; }
 }
 .docs-toc ul {
   list-style: none;
@@ -886,12 +892,11 @@ mark.tell {
 .docs-toc a:hover { color: var(--accent); }
 
 .docs-body section {
-  padding-bottom: 40px;
-  margin-bottom: 40px;
-  border-bottom: 1px solid var(--rule);
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border: 0;
   scroll-margin-top: 68px;
 }
-.docs-body section:last-child { border-bottom: none; }
 .docs-body h1 {
   font-weight: 600;
   font-size: clamp(1.8rem, 3.2vw, 2.4rem);
@@ -933,9 +938,9 @@ code {
 }
 pre.code {
   margin: 0;
-  background: var(--console);
-  color: var(--console-ink);
-  border: 1px solid var(--console-rule);
+  background: var(--code-bg);
+  color: var(--code-ink);
+  border: 1px solid var(--code-rule);
   padding: 18px 68px 18px 20px;
   overflow-x: auto;
   font-family: var(--mono);
@@ -971,9 +976,10 @@ pre.code code {
 
 /* ── Footer ────────────────────────────────────────────────────── */
 footer {
-  padding: 28px 0 44px;
+  padding: 18px 0 44px;
   font-size: 0.8rem;
   color: var(--ink-dim);
+  border: 0;
 }
 .foot-inner {
   display: flex;
