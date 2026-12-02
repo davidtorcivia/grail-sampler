@@ -29,7 +29,7 @@ GRAIL modifies next-token logits to fix those failure modes on unmodified open-w
 ### Documentation & Integrations
 
 - [Technical Paper](paper/grail_paper.md): Fisher-Rao trust-region math, ablations, layer probes, and full tables.
-- [Essay 1: The Nine Laws of Machine Tells](posts/the_laws_of_machine_tells.md): Mechanistic analysis of tail truncation, self-echo, bimodal surprisal, chat-role collapse, and proxy-RL Goodharting.
+- [Essay 1: The Ten Laws of Machine Tells](posts/the_laws_of_machine_tells.md): Mechanistic analysis of exit-layer collapse, MoE cliques, tail truncation, self-echo, bimodal surprisal, chat-role collapse, and proxy-RL Goodharting.
 - [Essay 2: Introducing GRAIL & GRAIL-SC](posts/introducing_grail_and_grail_sc.md): Design notes and trade-offs.
 - [Side-by-Side Unedited Samples](samples/side_by_side_comparisons.md) & [Live Interactive Showcase](https://davidtorcivia.github.io/grail-sampler/): Full multi-paragraph transcripts comparing `min_p` against GRAIL modes.
 - [Inference Engine Integrations](examples/README.md): Adapters for HuggingFace (`generate_sc` / `generate_draft_sc`), MLX, oMLX, vLLM (V0 & V1), native C++17 [llama.cpp](examples/llamacpp_grail_sampler.hpp), and SGLang.
